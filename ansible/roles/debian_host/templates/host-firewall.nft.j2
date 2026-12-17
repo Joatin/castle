@@ -1,0 +1,33 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible. Only touches its own table, so Incus and Docker
+# rules are left alone (no "flush ruleset").
+table inet host_fw
+delete table inet host_fw
+
+table inet host_fw {
+  set ssh_allowed_v4 {
+    type ipv4_addr
+    flags interval
+    elements = { {{ ssh_allowed_cidrs | join(', ') }} }
+  }
+
+  chain input {
+    type filter hook input priority filter; policy drop;
+
+    iif "lo" accept
+    ct state established,related accept
+    ct state invalid drop
+
+    meta l4proto icmp accept
+    meta l4proto ipv6-icmp accept
+
+    tcp dport 22 ip saddr @ssh_allowed_v4 accept
+{% if tailscale_enabled | bool %}
+    iifname "tailscale0" tcp dport 22 accept
+    udp dport 41641 accept
+{% endif %}
+
+    # DHCP replies
+    udp sport 67 udp dport 68 accept
+  }
+}

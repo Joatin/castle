@@ -1,0 +1,6 @@
+- name: Create and bootstrap each container
+  ansible.builtin.include_tasks: container.yml
+  loop: "{{ containers }}"
+  loop_control:
+    loop_var: ct
+    label: "{{ ct.name }}"

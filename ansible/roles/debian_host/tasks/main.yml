@@ -1,0 +1,164 @@
+- name: Check that this is Debian 13 (trixie)
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == "Debian"
+      - ansible_distribution_release == "trixie"
+    fail_msg: >-
+      Expected Debian trixie, found
+      {{ ansible_distribution }} {{ ansible_distribution_release }}.
+
+- name: Make sure sudo always asks for a password
+  ansible.builtin.file:
+    path: /etc/sudoers.d/ansible
+    state: absent
+
+- name: Ask for the sudo password again after 5 minutes
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/10-timeout
+    mode: "0440"
+    content: "Defaults timestamp_timeout=5\n"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Update the package index and upgrade the host
+  ansible.builtin.apt:
+    update_cache: true
+    upgrade: dist
+
+- name: Install host tools
+  ansible.builtin.apt:
+    name: "{{ host_packages }}"
+    state: present
+
+- name: Read the current timezone
+  ansible.builtin.command: timedatectl show -p Timezone --value
+  register: current_timezone
+  changed_when: false
+
+- name: Set the timezone
+  ansible.builtin.command: "timedatectl set-timezone {{ timezone }}"
+  when: current_timezone.stdout != timezone
+  changed_when: true
+
+- name: Create the nftables include directory
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    mode: "0755"
+
+- name: Install the admin SSH key for the Ansible user
+  ansible.builtin.lineinfile:
+    path: "/home/{{ ansible_user }}/.ssh/authorized_keys"
+    line: "{{ lookup('ansible.builtin.file', admin_ssh_pubkey_file) }}"
+    create: true
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0600"
+
+- name: Remove the old password drop-in
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d/10-no-passwords.conf
+    state: absent
+  notify: Restart sshd
+
+- name: Harden SSH
+  ansible.builtin.template:
+    src: sshd-hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+
+- name: Find the address Ansible connects from
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  register: ssh_connection
+  changed_when: false
+
+- name: Remember the controller address
+  ansible.builtin.set_fact:
+    controller_ip: "{{ ssh_connection.stdout.split()[0] }}"
+
+- name: Check that the firewall will not lock this machine out
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import ipaddress, sys
+        ip = ipaddress.ip_address(sys.argv[1])
+        nets = [ipaddress.ip_network(n, strict=False) for n in sys.argv[2].split()]
+        sys.exit(0 if any(ip in n for n in nets) else 1)
+      - "{{ controller_ip }}"
+      - "{{ ssh_allowed_cidrs | join(' ') }}"
+  changed_when: false
+  register: lockout_check
+  failed_when: false
+
+- name: Stop before locking you out
+  ansible.builtin.assert:
+    that: lockout_check.rc == 0
+    fail_msg: >-
+      You are connecting from {{ controller_ip }}, which is not in
+      ssh_allowed_cidrs {{ ssh_allowed_cidrs }}. Add it before applying
+      the firewall.
+
+- name: Write the host firewall rules
+  ansible.builtin.template:
+    src: host-firewall.nft.j2
+    dest: /etc/nftables.d/host-firewall.nft
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Reload firewall
+
+- name: Load only our table at boot (no flush ruleset, so Incus rules survive)
+  ansible.builtin.copy:
+    dest: /etc/nftables.conf
+    mode: "0755"
+    content: |
+      #!/usr/sbin/nft -f
+      include "/etc/nftables.d/*.nft"
+  notify: Reload firewall
+
+- name: Enable the firewall at boot
+  ansible.builtin.service:
+    name: nftables
+    enabled: true
+
+- name: Turn on automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+- name: Install Tailscale
+  ansible.builtin.include_tasks: tailscale.yml
+  when: tailscale_enabled | bool
+
+- name: Raise inotify limits for Bazel and many containers
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-inotify.conf
+    mode: "0644"
+    content: |
+      fs.inotify.max_user_watches = 1048576
+      fs.inotify.max_user_instances = 8192
+  notify: Reload sysctl
+
+- name: Check disk health
+  ansible.builtin.shell: |
+    set -o pipefail
+    for d in $(lsblk -dno NAME -e 7,11); do
+      printf '%s: ' "$d"
+      smartctl -H "/dev/$d" | grep -Ei 'result|status' || echo 'no SMART data'
+    done
+  args:
+    executable: /bin/bash
+  register: smart_report
+  changed_when: false
+  failed_when: false
+
+- name: Show disk health
+  ansible.builtin.debug:
+    var: smart_report.stdout_lines

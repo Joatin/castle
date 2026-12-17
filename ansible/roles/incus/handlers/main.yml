@@ -1,0 +1,4 @@
+- name: Restart incus
+  ansible.builtin.service:
+    name: incus
+    state: restarted

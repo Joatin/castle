@@ -1,0 +1,35 @@
+# Knight: i9-10900K, 32 GB RAM, Debian 13 + Incus on the 500 GB NVMe.
+
+# Storage pool for containers: a btrfs pool in a loop file on the NVMe.
+# btrfs gives per-container disk limits and cheap snapshots.
+incus_pool_name: default
+incus_pool_driver: btrfs
+incus_pool_size: 350GiB
+
+# Containers get their own IP from UniFi through macvlan on this NIC.
+# Leave empty to use the NIC that holds the default route.
+incus_parent_nic: ""
+
+# Image for every container.
+incus_image: images:debian/13
+
+# Memory values are limits, not reservations. Together they stay below 32 GB
+# so the host keeps room for itself and the page cache.
+containers:
+  - name: nativelink
+    cpu: 4
+    memory: 6GiB
+    disk: 32GiB
+    docker: true
+
+  - name: agents
+    cpu: 8
+    memory: 16GiB
+    disk: 200GiB
+    docker: true
+
+  - name: gha-flowion
+    cpu: 4
+    memory: 6GiB
+    disk: 64GiB
+    docker: true

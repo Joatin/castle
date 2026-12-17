@@ -1,0 +1,14 @@
+- name: Prepare the Debian hosts
+  hosts: incus_hosts
+  roles:
+    - debian_host
+
+- name: Install and initialise Incus
+  hosts: incus_hosts
+  roles:
+    - incus
+
+- name: Create and bootstrap containers
+  hosts: incus_hosts
+  roles:
+    - containers

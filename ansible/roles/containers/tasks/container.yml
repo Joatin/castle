@@ -1,0 +1,105 @@
+- name: "Check whether {{ ct.name }} exists"
+  ansible.builtin.command: "incus info {{ ct.name }}"
+  register: ct_info
+  changed_when: false
+  failed_when: false
+
+- name: "Create {{ ct.name }}"
+  ansible.builtin.command: >-
+    incus launch {{ incus_image }} {{ ct.name }}
+    --device root,size={{ ct.disk }}
+    --config limits.cpu={{ ct.cpu }}
+    --config limits.memory={{ ct.memory }}
+    --config boot.autostart=true
+    --config security.nesting={{ ct.docker | default(false) | string | lower }}
+    --config security.syscalls.intercept.mknod={{ ct.docker | default(false) | string | lower }}
+    --config security.syscalls.intercept.setxattr={{ ct.docker | default(false) | string | lower }}
+  when: ct_info.rc != 0
+  changed_when: true
+
+- name: "Keep limits in sync for {{ ct.name }}"
+  ansible.builtin.shell: |
+    set -o pipefail
+    changed=0
+    while read -r key value; do
+      current="$(incus config get {{ ct.name }} "$key")"
+      if [ "$current" != "$value" ]; then
+        incus config set {{ ct.name }} "$key=$value"
+        changed=1
+      fi
+    done <<EOF
+    limits.cpu {{ ct.cpu }}
+    limits.memory {{ ct.memory }}
+    boot.autostart true
+    EOF
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: ct_limits
+  changed_when: "'changed=1' in ct_limits.stdout"
+
+- name: "Make sure {{ ct.name }} is running"
+  ansible.builtin.shell: |
+    set -o pipefail
+    if incus list {{ ct.name }} --format csv --columns s | grep -q RUNNING; then
+      echo already-running
+    else
+      incus start {{ ct.name }} && echo started
+    fi
+  args:
+    executable: /bin/bash
+  register: ct_start
+  changed_when: "'started' in ct_start.stdout"
+
+- name: "Wait for network in {{ ct.name }}"
+  ansible.builtin.command: >-
+    incus exec {{ ct.name }} -- timeout 120
+    sh -c 'until getent hosts deb.debian.org >/dev/null; do sleep 2; done'
+  changed_when: false
+
+- name: "Install base packages in {{ ct.name }}"
+  ansible.builtin.command: >-
+    incus exec {{ ct.name }} -- sh -c
+    'apt-get update -q &&
+     DEBIAN_FRONTEND=noninteractive apt-get -y -q full-upgrade &&
+     DEBIAN_FRONTEND=noninteractive apt-get -y -q install {{ container_base_packages | join(" ") }}'
+  register: ct_packages
+  changed_when: "'0 upgraded, 0 newly installed' not in ct_packages.stdout"
+
+- name: "Install the admin SSH key in {{ ct.name }}"
+  ansible.builtin.shell: |
+    set -o pipefail
+    key='{{ lookup("ansible.builtin.file", admin_ssh_pubkey_file) }}'
+    incus exec {{ ct.name }} -- sh -c "mkdir -p /root/.ssh && chmod 700 /root/.ssh &&
+      touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys &&
+      if grep -qxF '$key' /root/.ssh/authorized_keys; then echo present;
+      else echo '$key' >> /root/.ssh/authorized_keys && echo added; fi"
+  args:
+    executable: /bin/bash
+  register: ct_key
+  changed_when: "'added' in ct_key.stdout"
+
+- name: "Check for Docker in {{ ct.name }}"
+  ansible.builtin.command: "incus exec {{ ct.name }} -- test -x /usr/bin/docker"
+  register: ct_docker
+  changed_when: false
+  failed_when: false
+  when: ct.docker | default(false)
+
+- name: "Install Docker in {{ ct.name }}"
+  ansible.builtin.command: >-
+    incus exec {{ ct.name }} -- sh -c
+    'curl -fsSL https://get.docker.com | sh'
+  when:
+    - ct.docker | default(false)
+    - ct_docker.rc != 0
+  changed_when: true
+
+- name: "Show the address of {{ ct.name }}"
+  ansible.builtin.command: "incus list {{ ct.name }} --format csv --columns 4"
+  register: ct_ip
+  changed_when: false
+
+- name: "Address of {{ ct.name }}"
+  ansible.builtin.debug:
+    msg: "{{ ct.name }}: {{ ct_ip.stdout }}"

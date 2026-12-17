@@ -1,0 +1,19 @@
+storage_pools:
+  - name: {{ incus_pool_name }}
+    driver: {{ incus_pool_driver }}
+    config:
+      size: {{ incus_pool_size }}
+
+profiles:
+  - name: default
+    description: Root disk on the {{ incus_pool_name }} pool, LAN address via macvlan
+    devices:
+      root:
+        type: disk
+        path: /
+        pool: {{ incus_pool_name }}
+      eth0:
+        type: nic
+        name: eth0
+        nictype: macvlan
+        parent: {{ incus_nic }}

@@ -1,0 +1,43 @@
+- name: Install Incus and VM support
+  ansible.builtin.apt:
+    name:
+      - incus
+      - qemu-system-x86
+      - ovmf
+    state: present
+
+- name: Give root a subordinate ID range for unprivileged containers
+  ansible.builtin.lineinfile:
+    path: "{{ item }}"
+    line: "root:1000000:1000000000"
+    create: true
+    mode: "0644"
+  loop:
+    - /etc/subuid
+    - /etc/subgid
+  notify: Restart incus
+
+- name: Flush handlers so Incus sees the ID ranges
+  ansible.builtin.meta: flush_handlers
+
+- name: Pick the network card for macvlan
+  ansible.builtin.set_fact:
+    incus_nic: "{{ incus_parent_nic if incus_parent_nic | length > 0 else ansible_default_ipv4.interface }}"
+
+- name: Check whether Incus is already initialised
+  ansible.builtin.command: "incus storage show {{ incus_pool_name }}"
+  register: incus_pool
+  changed_when: false
+  failed_when: false
+
+- name: Write the Incus preseed
+  ansible.builtin.template:
+    src: preseed.yaml.j2
+    dest: /root/incus-preseed.yaml
+    mode: "0600"
+  when: incus_pool.rc != 0
+
+- name: Initialise Incus
+  ansible.builtin.shell: incus admin init --preseed < /root/incus-preseed.yaml
+  when: incus_pool.rc != 0
+  changed_when: true

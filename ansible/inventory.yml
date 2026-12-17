@@ -1,0 +1,10 @@
+all:
+  children:
+    incus_hosts:
+      hosts:
+        knight:
+          # Use the IP you reserve for Knight in UniFi, or a DNS name that resolves to it.
+          ansible_host: knight.lan
+          # The user you created during the Debian install.
+          ansible_user: admin
+          ansible_become: true
