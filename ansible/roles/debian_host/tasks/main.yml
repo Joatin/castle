@@ -82,7 +82,10 @@
 
 - name: Find the address Ansible connects from
   ansible.builtin.command: printenv SSH_CONNECTION
-  become: false
+  # Not as root: sudo resets the environment and drops SSH_CONNECTION. This has to
+  # be a task variable, because the inventory's ansible_become outranks `become: false`.
+  vars:
+    ansible_become: false
   register: ssh_connection
   # Read-only: run it in --check too, later tasks depend on the result.
   check_mode: false
