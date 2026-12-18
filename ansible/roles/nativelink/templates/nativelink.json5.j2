@@ -48,6 +48,17 @@
       },
     },
     {
+      // The historical_resource scheduler's learned sizes (string keys).
+      name: "SCHEDULER_SNAPSHOT_STORE",
+      filesystem: {
+        content_path: "/data/scheduler/content",
+        temp_path: "/data/scheduler/tmp",
+        eviction_policy: {
+          max_bytes: 1000000000,
+        },
+      },
+    },
+    {
       // The CAS evicts least-recently-used blobs when it is full, which can
       // leave an action-cache entry pointing at outputs that are gone. This
       // store reads such an entry as a MISS, so the action runs again instead
@@ -62,13 +73,36 @@
 
   schedulers: [
     {
+      // Sizes actions by what they have used before, so a small action does not
+      // hold a big one's slot. The worker measures every action's process group
+      // (resource_enforcement below) and reports it; this scheduler keeps the
+      // 95th percentile per target and action type and reserves that plus
+      // headroom as memory_kb and cpu_count. Those are "minimum" properties,
+      // which the worker's budget counts down while an action runs, so the
+      // worker's 14 GiB decides how many run at once, not a fixed count.
+      // Nothing changes in Bazel's requests, so no cache key changes.
       name: "MAIN_SCHEDULER",
-      simple: {
-        // What an action may ask a worker for, as on the farm. Bazel sends no
-        // exec_properties today, so the one worker always qualifies.
-        supported_platform_properties: {
-          cpu_count: "minimum",
-          memory_kb: "minimum",
+      historical_resource: {
+        learn_from_workers: true,
+        headroom_percent: 20,
+        // An action never measured before reserves this until its first sample.
+        cold_start: {
+          cpu_count: 1,
+          memory_kb: {{ nativelink_cold_start_memory_kb | int }},
+        },
+        // What it has learned survives a restart, on the Kingston.
+        snapshot_store: "SCHEDULER_SNAPSHOT_STORE",
+        replica_id: "knight",
+        scheduler: {
+          simple: {
+            supported_platform_properties: {
+              cpu_count: "minimum",
+              memory_kb: "minimum",
+            },
+            // An action killed for memory runs again with twice the
+            // reservation (up to the whole worker) instead of failing the build.
+            memory_escalation: {},
+          },
         },
       },
     },
@@ -94,6 +128,15 @@
         },
         max_inflight_tasks: {{ nativelink_max_inflight_tasks | int }},
         max_action_timeout_s: {{ nativelink_max_action_timeout_s | int }},
+        // Let running actions finish (and their results upload) on a restart.
+        drain_on_shutdown: true,
+        // Measure every action and report it to the scheduler. "soft" kills
+        // only an action that grows well past its reservation (20% headroom),
+        // so the kernel never takes the whole worker; the scheduler then runs
+        // it again with a larger reservation.
+        resource_enforcement: {
+          memory: "soft",
+        },
         additional_environment: {
           HOME: { value: {{ nativelink_action_home | to_json }} },
         },

@@ -77,10 +77,13 @@ nativelink_instance_name: main
 # directories (executables are copied there, not hard-linked) and for btrfs.
 nativelink_cas_max_bytes: 700000000000
 nativelink_ac_max_bytes: 20000000000
-# Actions running at once. Memory-bound, not CPU-bound: a large Rust compile
-# takes several GiB (Flowion's farm OOMKilled at 8 per 24 GiB), so 3 within
-# nativelink's 14 GiB leaves ~4.7 GiB each. Raise it carefully.
-nativelink_max_inflight_tasks: 3
+# Actions running at once. Memory decides, not this number: the scheduler
+# (historical_resource) reserves each action's measured memory against the
+# worker's 14 GiB, so this is only the ceiling for many small actions.
+nativelink_max_inflight_tasks: 16
+# What an action never measured before reserves until it has been: generous,
+# because a fresh cache measures nothing yet.
+nativelink_cold_start_memory_kb: 2097152
 # Longest an action may run: Bazel's "eternal" test timeout.
 nativelink_max_action_timeout_s: 3600
 # What the worker advertises. Keep in step with nativelink's limits above.
