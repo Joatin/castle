@@ -36,7 +36,7 @@
 
 - name: Pick the network card for macvlan
   ansible.builtin.set_fact:
-    incus_nic: "{{ incus_parent_nic if incus_parent_nic | length > 0 else ansible_default_ipv4.interface }}"
+    incus_nic: "{{ incus_parent_nic if incus_parent_nic | length > 0 else ansible_facts['default_ipv4']['interface'] }}"
 
 - name: Create the LVM volume for the storage pool
   community.general.lvol:

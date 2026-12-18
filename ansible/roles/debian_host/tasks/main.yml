@@ -1,11 +1,11 @@
 - name: Check that this is Debian 13 (trixie)
   ansible.builtin.assert:
     that:
-      - ansible_distribution == "Debian"
-      - ansible_distribution_release == "trixie"
+      - ansible_facts["distribution"] == "Debian"
+      - ansible_facts["distribution_release"] == "trixie"
     fail_msg: >-
       Expected Debian trixie, found
-      {{ ansible_distribution }} {{ ansible_distribution_release }}.
+      {{ ansible_facts["distribution"] }} {{ ansible_facts["distribution_release"] }}.
 
 - name: Set the hostname from the inventory
   ansible.builtin.hostname:
