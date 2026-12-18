@@ -26,7 +26,7 @@ This first version:
   Flowion's farm worker (`python:3.12-slim-bookworm` by digest plus Chrome's libraries),
   so an action behaves the same at home as on the farm.
 
-The GitHub runner and the agent environment come in a later step.
+The GitHub runner comes in a later step.
 
 ## 1. Install Debian on Knight
 
@@ -110,6 +110,37 @@ There is no authentication: everything that can reach port 50051 (the Rack netwo
 admin Mac) may read and write the cache and submit actions. The worker API is on loopback only,
 so nothing on the network can register as a worker.
 
+## Agents
+
+The `agents` container runs Claude Code as the user `agent` (`roles/agents`): Flowion cloned
+in `~/git/flowion`, Bazel defaulting to knight's NativeLink (`build --config=knight`, each
+Bazel server capped at 2 GiB), no permission prompts, and **Remote Control** so knight shows
+up in the Claude app. Every session started there gets its own git worktree, up to 6 at once.
+The agents push to `main` the way Flowion's agents do; CI's Build & Test stands between a
+push and production. They hold no production credentials.
+
+**One time, before the first run:** a fine-grained GitHub token for `flowionab/flowion` only
+(Contents, Pull requests and Workflows: read and write; 90-day expiry), saved on the Mac:
+
+```sh
+mkdir -p ~/.config/castle && pbpaste > ~/.config/castle/agents-github-token && chmod 600 ~/.config/castle/agents-github-token
+```
+
+**One time, after the first run:** log the agent in to Claude and start Remote Control by hand
+once, to answer its first-run questions (enable Remote Control, trust the folder). A
+`setup-token` or API key cannot run Remote Control; it needs a real claude.ai login.
+
+```sh
+ssh -t joatin@knight.localdomain sudo incus exec agents -- su - agent
+cd ~/git/flowion
+claude              # /login, press c, open the URL on the Mac, paste the code back; then /exit
+claude remote-control --name knight --spawn worktree --capacity 6 --permission-mode bypassPermissions
+                    # answer y and trust the folder; Ctrl-C once it says it is connected
+```
+
+Then run the playbook again: it starts `claude-remote-control.service` and keeps it running.
+The login expires: `claude auth status --text` shows when (`Sign-in ends:`), and `/login` renews it.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac
@@ -140,6 +171,5 @@ so nothing on the network can register as a worker.
 ## Next steps
 
 - GitHub Actions runner for Flowion in `gha-flowion`
-- Agent environment in `agents`
 - NUT client pointing at the UniFi UPS
 - Snapshots and backups to the UNAS

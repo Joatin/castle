@@ -17,3 +17,8 @@
   hosts: incus_hosts
   roles:
     - nativelink
+
+- name: Coding agents in the agents container
+  hosts: incus_hosts
+  roles:
+    - agents

@@ -34,7 +34,7 @@ incus_image: images:debian/13
 containers:
   - name: nativelink
     cpu: 16
-    memory: 18GiB
+    memory: 14GiB
     disk: 32GiB
     docker: true
     # No size: the cache may use the whole Kingston.
@@ -44,8 +44,10 @@ containers:
         path: /var/cache/nativelink
 
   - name: agents
+    # Room for 6 agents: each is Claude Code plus a Bazel client with its JVM
+    # capped at 2 GiB (roles/agents). If they all analyse at once, they queue.
     cpu: 4
-    memory: 8GiB
+    memory: 12GiB
     disk: 200GiB
     docker: true
 
@@ -70,13 +72,13 @@ nativelink_instance_name: main
 nativelink_cas_max_bytes: 700000000000
 nativelink_ac_max_bytes: 20000000000
 # Actions running at once. Memory-bound, not CPU-bound: a large Rust compile
-# takes several GiB (Flowion's farm OOMKilled at 8 per 24 GiB), so 4 within
-# nativelink's 18 GiB leaves ~4.5 GiB each. Raise it carefully.
-nativelink_max_inflight_tasks: 4
+# takes several GiB (Flowion's farm OOMKilled at 8 per 24 GiB), so 3 within
+# nativelink's 14 GiB leaves ~4.7 GiB each. Raise it carefully.
+nativelink_max_inflight_tasks: 3
 # Longest an action may run: Bazel's "eternal" test timeout.
 nativelink_max_action_timeout_s: 3600
 # What the worker advertises. Keep in step with nativelink's limits above.
 nativelink_worker_platform_properties:
   cpu_count: "16"
-  # 18 GiB in KiB.
-  memory_kb: "18874368"
+  # 14 GiB in KiB.
+  memory_kb: "14680064"

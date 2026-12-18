@@ -1,0 +1,23 @@
+# Managed by Ansible (castle, roles/agents).
+# Claude Code's Remote Control in server mode: knight appears in the Claude app,
+# and every session started there gets its own git worktree of the checkout.
+# The first start must be interactive once (login, "Enable Remote Control?",
+# trusting the folder); roles/agents only starts this unit after the login.
+[Unit]
+Description=Claude Code Remote Control for the coding agents (castle)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ agents_user }}
+WorkingDirectory={{ agents_repo_dir }}
+Environment=HOME={{ agents_home }}
+Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart={{ agents_home }}/.local/bin/claude remote-control --name {{ agents_remote_control_name }} --spawn worktree --capacity {{ agents_capacity }} --permission-mode bypassPermissions
+# The server exits after a long network outage, and keeps running the old
+# version after Claude Code updates itself: a restart fixes both.
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target

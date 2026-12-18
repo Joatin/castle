@@ -1,0 +1,46 @@
+# The container the coding agents run in (an entry in host_vars `containers`).
+agents_container: agents
+agents_user: agent
+agents_home: /home/agent
+# Where the role keeps files on the host before pushing them into the container.
+agents_host_dir: /var/lib/castle/agents
+
+agents_packages:
+  - git
+  - git-lfs
+  - gh
+  - jq
+  - ripgrep
+  - tmux
+  - python3
+  - build-essential
+  - unzip
+  - zip
+  - file
+  - less
+  - openssh-client
+
+# bazelisk, pinned. Flowion's .bazelversion picks Bazel itself.
+# sha256 of bazelisk-linux-amd64 v1.31.0 (2026-11-26), from the release's
+# asset digest on GitHub, read 2026-12-18.
+agents_bazelisk_version: "1.31.0"
+agents_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+
+# Remote Control: the name knight has in the Claude app, and how many sessions
+# may run at once (each its own git worktree). Memory is the real limit:
+# agents has 12 GiB, about 2 GiB per session.
+agents_remote_control_name: knight
+agents_capacity: 6
+
+# The repository the agents work on.
+agents_repo: flowionab/flowion
+agents_repo_dir: "{{ agents_home }}/git/flowion"
+
+# On the Mac that runs Ansible, never in this repository:
+# - a fine-grained GitHub token for agents_repo only (contents + pull requests,
+#   read/write, with an expiry). Without it the role skips the GitHub login
+#   and the clone, and says so.
+agents_github_token_file: ~/.config/castle/agents-github-token
+# - the owner's own Claude instructions, so the agents work the way the owner
+#   likes. Appended to the knight-specific instructions if the file exists.
+agents_owner_claude_md: ~/.claude/CLAUDE.md

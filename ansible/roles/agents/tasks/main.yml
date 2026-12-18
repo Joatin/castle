@@ -1,0 +1,204 @@
+# Coding agents in the agents container: Claude Code as a non-root user, the
+# Flowion checkout, Bazel defaulting to knight's NativeLink. Everything reaches
+# the container through `incus` on the host, like roles/containers.
+
+- name: Install the agents' tools
+  ansible.builtin.command: >-
+    incus exec {{ agents_container }} -- sh -c
+    'DEBIAN_FRONTEND=noninteractive apt-get -y -q install {{ agents_packages | join(" ") }}'
+  register: agents_apt
+  changed_when: "'0 newly installed' not in agents_apt.stdout"
+
+- name: Create the agent user, in the docker group since some Flowion guards need Docker
+  ansible.builtin.shell: |
+    set -eu
+    if incus exec {{ agents_container }} -- id {{ agents_user }} >/dev/null 2>&1; then
+      echo present
+    else
+      incus exec {{ agents_container }} -- useradd -m -s /bin/bash -G docker {{ agents_user }}
+      echo created
+    fi
+  register: agents_useradd
+  changed_when: "'created' in agents_useradd.stdout"
+
+- name: Create the host directory for the agents' files
+  ansible.builtin.file:
+    path: "{{ agents_host_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Download bazelisk {{ agents_bazelisk_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/bazelbuild/bazelisk/releases/download/v{{ agents_bazelisk_version }}/bazelisk-linux-amd64"
+    dest: "{{ agents_host_dir }}/bazelisk"
+    checksum: "sha256:{{ agents_bazelisk_sha256 }}"
+    mode: "0755"
+
+- name: Read the owner's Claude instructions on the controller
+  ansible.builtin.set_fact:
+    agents_owner_claude_md_content: "{{ lookup('ansible.builtin.file', agents_owner_claude_md, errors='ignore') | default('', true) }}"
+
+- name: Render the agent's configuration
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ agents_host_dir }}/{{ item.name }}"
+    mode: "0600"
+  loop:
+    - { src: bazelrc.j2, name: bazelrc }
+    - { src: CLAUDE.md.j2, name: CLAUDE.md }
+    - { src: settings.json.j2, name: settings.json }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Copy bazelisk and the configuration into the container when they differ
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    push() {  # push <host file> <container path> <owner> <mode>
+      want="$(sha256sum "$1" | cut -d' ' -f1)"
+      have="$(incus exec {{ agents_container }} -- sh -c "sha256sum '$2' 2>/dev/null | cut -d' ' -f1" || true)"
+      if [ "$want" != "$have" ]; then
+        incus exec {{ agents_container }} -- install -d -o "$3" -g "$3" "$(dirname "$2")"
+        incus file push --mode "$4" "$1" "{{ agents_container }}$2"
+        incus exec {{ agents_container }} -- chown "$3:$3" "$2"
+        changed=1
+      fi
+    }
+    push {{ agents_host_dir }}/bazelisk     /usr/local/bin/bazelisk                    root 0755
+    push {{ agents_host_dir }}/bazelrc      {{ agents_home }}/.bazelrc                 {{ agents_user }} 0644
+    push {{ agents_host_dir }}/CLAUDE.md    {{ agents_home }}/.claude/CLAUDE.md        {{ agents_user }} 0644
+    push {{ agents_host_dir }}/settings.json {{ agents_home }}/.claude/settings.json   {{ agents_user }} 0644
+    incus exec {{ agents_container }} -- ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_push
+  changed_when: "'changed=1' in agents_push.stdout"
+
+- name: Install Claude Code for the agent user (native installer, updates itself)
+  ansible.builtin.command: >-
+    incus exec {{ agents_container }} --user 0 -- su - {{ agents_user }} -c
+    'test -x ~/.local/bin/claude && echo present ||
+     (curl -fsSL https://claude.ai/install.sh | bash && echo installed)'
+  register: agents_claude
+  changed_when: "'installed' in agents_claude.stdout"
+
+- name: Check whether the controller has a GitHub token for the agents
+  ansible.builtin.stat:
+    path: "{{ agents_github_token_file | expanduser }}"
+  delegate_to: localhost
+  become: false
+  register: agents_token_file
+
+- name: No GitHub token yet, so no login and no clone
+  ansible.builtin.debug:
+    msg: >-
+      {{ agents_github_token_file }} does not exist on this Mac. Create a fine-grained
+      token for {{ agents_repo }} (contents and pull requests: read and write, with an
+      expiry), save it there with mode 600 and run the playbook again.
+  when: not agents_token_file.stat.exists
+
+- name: Log the agent user in to GitHub
+  when: agents_token_file.stat.exists
+  block:
+    - name: Is gh already logged in?
+      ansible.builtin.command: >-
+        incus exec {{ agents_container }} -- su - {{ agents_user }} -c 'gh auth status'
+      register: agents_gh_status
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Log gh in with the token (also git's credential helper)
+      ansible.builtin.command:
+        cmd: >-
+          incus exec {{ agents_container }} -- su - {{ agents_user }} -c
+          'gh auth login --hostname github.com --git-protocol https --with-token && gh auth setup-git'
+        stdin: "{{ lookup('ansible.builtin.file', agents_github_token_file) }}"
+      no_log: true
+      when: agents_gh_status.rc != 0
+      changed_when: true
+
+    - name: Commit as the token's owner (GitHub's noreply address)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        incus exec {{ agents_container }} -- su - {{ agents_user }} -c '
+          name="$(gh api user --jq ".name // .login")"
+          email="$(gh api user --jq "\"\(.id)+\(.login)@users.noreply.github.com\"")"
+          [ "$(git config --global user.email || true)" = "$email" ] && { echo same; exit 0; }
+          git config --global user.name "$name"
+          git config --global user.email "$email"
+          git config --global pull.rebase true
+          echo set'
+      args:
+        executable: /bin/bash
+      register: agents_git_identity
+      changed_when: "'set' in agents_git_identity.stdout"
+
+    - name: Clone {{ agents_repo }}
+      ansible.builtin.command: >-
+        incus exec {{ agents_container }} -- su - {{ agents_user }} -c
+        'test -d {{ agents_repo_dir }}/.git && echo present ||
+         (git lfs install && mkdir -p "$(dirname {{ agents_repo_dir }})" &&
+          gh repo clone {{ agents_repo }} {{ agents_repo_dir }} && echo cloned)'
+      register: agents_clone
+      changed_when: "'cloned' in agents_clone.stdout"
+
+- name: Render the Remote Control service
+  ansible.builtin.template:
+    src: claude-remote-control.service.j2
+    dest: "{{ agents_host_dir }}/claude-remote-control.service"
+    mode: "0644"
+
+- name: Install the Remote Control service in the container when it differs
+  ansible.builtin.shell: |
+    set -euo pipefail
+    f={{ agents_host_dir }}/claude-remote-control.service
+    dst=/etc/systemd/system/claude-remote-control.service
+    want="$(sha256sum "$f" | cut -d' ' -f1)"
+    have="$(incus exec {{ agents_container }} -- sh -c "sha256sum $dst 2>/dev/null | cut -d' ' -f1" || true)"
+    if [ "$want" != "$have" ]; then
+      incus file push --mode 0644 "$f" "{{ agents_container }}$dst"
+      incus exec {{ agents_container }} -- systemctl daemon-reload
+      echo changed=1
+    else
+      echo changed=0
+    fi
+  args:
+    executable: /bin/bash
+  register: agents_unit
+  changed_when: "'changed=1' in agents_unit.stdout"
+
+- name: Has the agent user logged in to Claude?
+  ansible.builtin.command: >-
+    incus exec {{ agents_container }} -- test -s {{ agents_home }}/.claude/.credentials.json
+  register: agents_claude_login
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Not logged in yet, so Remote Control waits
+  ansible.builtin.debug:
+    msg: >-
+      Log the agent user in to Claude once, then start Remote Control once by hand
+      to answer its first-run questions (README, "Agents"). Then run the playbook
+      again and the service takes over.
+  when: agents_claude_login.rc != 0
+
+- name: Run Remote Control as a service (restarted when its unit changed)
+  ansible.builtin.shell: |
+    set -eu
+    c={{ agents_container }}
+    changed=0
+    incus exec "$c" -- systemctl is-enabled --quiet claude-remote-control || { incus exec "$c" -- systemctl enable claude-remote-control; changed=1; }
+    if [ "{{ agents_unit is changed }}" = "True" ]; then
+      incus exec "$c" -- systemctl restart claude-remote-control; changed=1
+    elif ! incus exec "$c" -- systemctl is-active --quiet claude-remote-control; then
+      incus exec "$c" -- systemctl start claude-remote-control; changed=1
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_service
+  changed_when: "'changed=1' in agents_service.stdout"
+  when: agents_claude_login.rc == 0

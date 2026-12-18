@@ -1,0 +1,12 @@
+# Managed by Ansible (castle, roles/agents).
+
+# Every build and test runs on knight's NativeLink: Flowion's --config=knight.
+# On Linux, Flowion's tools/bazel passes straight through (no farm routing, no
+# build slots), so without this a plain `bazelisk test //x` would compile here,
+# on the agents container's 4 CPUs, instead of on nativelink's 16.
+build --config=knight
+
+# Up to six agents share 12 GiB: cap each Bazel server's heap, and let an idle
+# server exit after 30 minutes so a finished session gives its memory back.
+startup --host_jvm_args=-Xmx2g
+startup --max_idle_secs=1800

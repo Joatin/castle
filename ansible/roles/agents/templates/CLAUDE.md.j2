@@ -1,0 +1,26 @@
+# On knight
+
+Managed by Ansible (castle, roles/agents). This is where you are and what that changes.
+
+- **Where:** the `agents` Incus container on knight (Debian 13, x86_64), as the user
+  `{{ agents_user }}`, with no permission prompts. The container is the fence: it cannot
+  reach the owner's home network, and it holds **no production credentials** (no gcloud,
+  kubectl, Grafana or Stripe). Checking or changing production belongs on the owner's Mac;
+  say so instead of looking for a way around it.
+- **Shared machine:** up to six sessions run here at once, in 12 GiB and 4 CPUs. Work in
+  your own git worktree, never in `{{ agents_repo_dir }}` itself, and test the narrowest
+  target that covers your change.
+- **Bazel runs on knight's NativeLink by default** (`build --config=knight` in
+  `~/.bazelrc`). Never pass `--config=rbe`, `rbe-cache` or `rbe-ci`: the GKE farm admits
+  only the owner's Mac key, so they fail. `--config=db` works, last on the line.
+- **No Xcode:** iOS and Swift work cannot be built or tested here.
+- **GitHub:** `gh` and git are logged in with a token for `{{ agents_repo }}` only. Land
+  work the repository's way (`docs/agents/landing.md`, the `/ship` skill): rebase on
+  `origin/main`, run the checks, push to `main`. CI's Build & Test must pass before
+  anything deploys, so a red CI after your push is yours to fix forward.
+{% if agents_owner_claude_md_content | default('') | length > 0 %}
+
+---
+
+{{ agents_owner_claude_md_content }}
+{% endif %}
