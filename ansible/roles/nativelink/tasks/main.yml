@@ -56,11 +56,13 @@
   register: nativelink_push
   changed_when: "'changed=1' in nativelink_push.stdout"
 
-- name: Give the cache directories to nobody, the user NativeLink runs as
+- name: Give the cache volume to nobody, the user NativeLink runs as
+  # The volume's root too, not only the directories in it: the worker deletes
+  # and recreates /data/work at startup, and deleting needs write access to the
+  # parent. The whole volume is NativeLink's.
   ansible.builtin.command: >-
     incus exec {{ nativelink_container }} --
-    install -d -o 65534 -g 65534
-    {{ nativelink_data_dir }}/cas {{ nativelink_data_dir }}/ac {{ nativelink_data_dir }}/work
+    chown 65534:65534 {{ nativelink_data_dir }}
   changed_when: false
 
 - name: Build the image and (re)start NativeLink when anything changed
