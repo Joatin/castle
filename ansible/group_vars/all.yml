@@ -40,6 +40,8 @@ host_packages:
   - nftables
   - unattended-upgrades
   - apt-listchanges
+  # So kitty (TERM=xterm-kitty) can draw htop, watch and friends over SSH.
+  - kitty-terminfo
 
 container_base_packages:
   - curl
@@ -50,3 +52,4 @@ container_base_packages:
   - tmux
   - jq
   - openssh-server
+  - kitty-terminfo
