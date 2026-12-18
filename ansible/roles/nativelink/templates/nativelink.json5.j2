@@ -48,17 +48,6 @@
       },
     },
     {
-      // The historical_resource scheduler's learned sizes (string keys).
-      name: "SCHEDULER_SNAPSHOT_STORE",
-      filesystem: {
-        content_path: "/data/scheduler/content",
-        temp_path: "/data/scheduler/tmp",
-        eviction_policy: {
-          max_bytes: 1000000000,
-        },
-      },
-    },
-    {
       // The CAS evicts least-recently-used blobs when it is full, which can
       // leave an action-cache entry pointing at outputs that are gone. This
       // store reads such an entry as a MISS, so the action runs again instead
@@ -87,12 +76,23 @@
         headroom_percent: 20,
         // An action never measured before reserves this until its first sample.
         cold_start: {
-          cpu_count: 1,
+          // No CPU reservation (see nativelink_size_classes in host_vars).
+          cpu_count: 0,
           memory_kb: {{ nativelink_cold_start_memory_kb | int }},
         },
-        // What it has learned survives a restart, on the Kingston.
-        snapshot_store: "SCHEDULER_SNAPSHOT_STORE",
-        replica_id: "knight",
+        // Learned numbers round up to the first class that holds them, so a
+        // tiny measurement still reserves the smallest class (host_vars).
+        classes: [
+{% for c in nativelink_size_classes %}
+          { name: {{ c.name | to_json }}, memory_kb: {{ c.memory_kb | int }} },
+{% endfor %}
+        ],
+        // No snapshot_store: what it learns lives in memory and is learned
+        // again after a restart. NativeLink 1.10.2's filesystem store writes
+        // the snapshot (key "historical_resource_sketch/knight") into a
+        // subdirectory but indexes only top-level files at startup, so it
+        // never reads it back (2026-12-18). The ladder's floor and the cold
+        // start keep re-learning safe; it only costs one slower build.
         scheduler: {
           simple: {
             supported_platform_properties: {

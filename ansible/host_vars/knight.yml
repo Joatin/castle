@@ -84,10 +84,30 @@ nativelink_max_inflight_tasks: 16
 # What an action never measured before reserves until it has been: generous,
 # because a fresh cache measures nothing yet.
 nativelink_cold_start_memory_kb: 2097152
+# The size ladder, MEMORY ONLY: what the scheduler learns per action is rounded
+# UP to the first class that holds it, so the smallest class is a floor.
+# Without one, a build script measured at 1.2 MB reserved 1.2 MB, was killed at
+# 2 MB before rules_rust removed its symlinks, and NativeLink's upload then
+# failed on those symlinks, hid the kill and skipped the memory retry
+# (2026-12-18, ring). CPU is NOT reserved (cpu_count 0 here and at cold start):
+# rustc's parallel codegen measures at many cores, so classes with CPU put a
+# syn compile in the 16-core class and ran it alone while 200 actions waited
+# (a cold build took 712 s at load 8). Oversubscribed CPU only time-slices;
+# memory is what kills, and max_inflight_tasks caps the count.
+nativelink_size_classes:
+  - { name: small,  memory_kb: 524288 }    # 512 MiB
+  - { name: medium, memory_kb: 2097152 }   # 2 GiB
+  - { name: large,  memory_kb: 4194304 }   # 4 GiB
+  - { name: xlarge, memory_kb: 8388608 }   # 8 GiB
+  - { name: whole,  memory_kb: 14680064 }  # the whole worker
 # Longest an action may run: Bazel's "eternal" test timeout.
 nativelink_max_action_timeout_s: 3600
 # What the worker advertises. Keep in step with nativelink's limits above.
+# cpu_count is in MILLICORES: the historical_resource scheduler learns CPU as
+# cpu_time * 1000 / wall_time and has no conversion, so a worker advertising
+# whole cores ("16") can never satisfy a learned 1185 and the queue stalls
+# for good (seen 2026-12-18: 200 queued, 0 running for 72 minutes).
 nativelink_worker_platform_properties:
-  cpu_count: "16"
+  cpu_count: "16000"
   # 14 GiB in KiB.
   memory_kb: "14680064"
