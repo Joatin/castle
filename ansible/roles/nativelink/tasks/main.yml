@@ -1,0 +1,107 @@
+# NativeLink (cache, scheduler and worker) in the nativelink container, run with
+# Docker compose there. Everything reaches the container through `incus` on the
+# host, like roles/containers.
+
+- name: Create the build context directory on the host
+  ansible.builtin.file:
+    path: "{{ nativelink_host_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download NativeLink {{ nativelink_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/TraceMachina/nativelink/releases/download/v{{ nativelink_version }}/nativelink-{{ nativelink_version }}-x86_64-unknown-linux-musl.tar.gz"
+    dest: "{{ nativelink_host_dir }}/nativelink-{{ nativelink_version }}.tar.gz"
+    checksum: "sha256:{{ nativelink_sha256 }}"
+    mode: "0644"
+
+- name: Unpack the NativeLink binary
+  ansible.builtin.unarchive:
+    src: "{{ nativelink_host_dir }}/nativelink-{{ nativelink_version }}.tar.gz"
+    dest: "{{ nativelink_host_dir }}"
+    remote_src: true
+    include:
+      - nativelink
+  register: nativelink_binary
+  # In --check the download above has not happened, so there is nothing to unpack.
+  when: not ansible_check_mode
+
+- name: Render the Dockerfile, compose file and NativeLink config
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ nativelink_host_dir }}/{{ item }}"
+    mode: "0644"
+  loop:
+    - Dockerfile
+    - compose.yaml
+    - nativelink.json5
+  register: nativelink_files
+
+- name: Copy the build context into the container when it differs
+  ansible.builtin.shell: |
+    set -euo pipefail
+    incus exec {{ nativelink_container }} -- mkdir -p {{ nativelink_build_dir }}
+    changed=0
+    for f in Dockerfile compose.yaml nativelink.json5 nativelink; do
+      want="$(sha256sum "{{ nativelink_host_dir }}/$f" | cut -d' ' -f1)"
+      have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum {{ nativelink_build_dir }}/$f 2>/dev/null | cut -d' ' -f1" || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode 0644 "{{ nativelink_host_dir }}/$f" "{{ nativelink_container }}{{ nativelink_build_dir }}/$f"
+        changed=1
+      fi
+    done
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: nativelink_push
+  changed_when: "'changed=1' in nativelink_push.stdout"
+
+- name: Give the cache directories to nobody, the user NativeLink runs as
+  ansible.builtin.command: >-
+    incus exec {{ nativelink_container }} --
+    install -d -o 65534 -g 65534
+    {{ nativelink_data_dir }}/cas {{ nativelink_data_dir }}/ac {{ nativelink_data_dir }}/work
+  changed_when: false
+
+- name: Build the image and (re)start NativeLink when anything changed
+  ansible.builtin.command: >-
+    incus exec {{ nativelink_container }} --cwd {{ nativelink_build_dir }} --
+    docker compose up -d --build --force-recreate --wait
+  when: nativelink_push is changed
+  changed_when: true
+
+- name: Make sure NativeLink is running
+  ansible.builtin.command: >-
+    incus exec {{ nativelink_container }} --cwd {{ nativelink_build_dir }} --
+    docker compose up -d
+  register: nativelink_up
+  changed_when: "'Started' in nativelink_up.stderr or 'Created' in nativelink_up.stderr"
+  when: nativelink_push is not changed
+
+- name: Wait until NativeLink answers its health check
+  ansible.builtin.command: >-
+    incus exec {{ nativelink_container }} --
+    curl -fsS --max-time 5 http://127.0.0.1:50051/status
+  register: nativelink_health
+  retries: 30
+  delay: 2
+  until: nativelink_health.rc == 0
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Find nativelink's LAN address
+  ansible.builtin.shell: |
+    set -o pipefail
+    incus list {{ nativelink_container }} --format csv --columns 4 | grep -oE '^[0-9.]+' | head -1
+  args:
+    executable: /bin/bash
+  register: nativelink_ip
+  changed_when: false
+  check_mode: false
+
+- name: Where Bazel reaches NativeLink
+  ansible.builtin.debug:
+    msg: >-
+      NativeLink {{ nativelink_version }} answers at
+      grpc://{{ nativelink_ip.stdout }}:50051 (instance "{{ nativelink_instance_name }}"),
+      health at http://{{ nativelink_ip.stdout }}:50051/status

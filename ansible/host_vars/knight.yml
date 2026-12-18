@@ -26,12 +26,15 @@ incus_parent_nic: ""
 # Image for every container.
 incus_image: images:debian/13
 
-# Memory values are limits, not reservations. Together they stay below 32 GB
-# so the host keeps room for itself and the page cache.
+# CPU and memory are limits, not reservations. The 10900K has 20 threads.
+# Most of them belong to nativelink: it runs the build actions (remote execution),
+# while agents and gha-flowion mostly wait for those actions and only run Bazel's
+# client. Memory stays below 32 GB in total, so the host keeps room for itself
+# and the page cache. Change a number and re-run: CPU and memory change live.
 containers:
   - name: nativelink
-    cpu: 4
-    memory: 6GiB
+    cpu: 16
+    memory: 18GiB
     disk: 32GiB
     docker: true
     # No size: the cache may use the whole Kingston.
@@ -41,13 +44,39 @@ containers:
         path: /var/cache/nativelink
 
   - name: agents
-    cpu: 8
-    memory: 16GiB
+    cpu: 4
+    memory: 8GiB
     disk: 200GiB
     docker: true
 
   - name: gha-flowion
-    cpu: 4
-    memory: 6GiB
+    cpu: 2
+    memory: 3GiB
     disk: 64GiB
     docker: true
+
+# NativeLink in the nativelink container: cache, scheduler and worker in one
+# process (roles/nativelink). Bazel reaches it at grpc://<nativelink's IP>:50051.
+nativelink_version: "1.10.2"
+# sha256 of nativelink-1.10.2-x86_64-unknown-linux-musl.tar.gz, from the
+# release's asset digest on GitHub (2026-12-18), checked against the download.
+nativelink_sha256: b3b3905d0b08ae0d1886ad0802fc7330878da4fb4d8c3c4fc9fae899bd555afb
+# Bazel's --remote_instance_name. "main", like Flowion's farm, so the same
+# rbe configs work against either.
+nativelink_instance_name: main
+# How much of the Kingston (894 GiB) each store may fill before it evicts the
+# least recently used entries. The rest is room for the worker's action
+# directories (executables are copied there, not hard-linked) and for btrfs.
+nativelink_cas_max_bytes: 700000000000
+nativelink_ac_max_bytes: 20000000000
+# Actions running at once. Memory-bound, not CPU-bound: a large Rust compile
+# takes several GiB (Flowion's farm OOMKilled at 8 per 24 GiB), so 4 within
+# nativelink's 18 GiB leaves ~4.5 GiB each. Raise it carefully.
+nativelink_max_inflight_tasks: 4
+# Longest an action may run: Bazel's "eternal" test timeout.
+nativelink_max_action_timeout_s: 3600
+# What the worker advertises. Keep in step with nativelink's limits above.
+nativelink_worker_platform_properties:
+  cpu_count: "16"
+  # 18 GiB in KiB.
+  memory_kb: "18874368"

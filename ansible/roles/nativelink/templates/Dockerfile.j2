@@ -1,0 +1,18 @@
+# Managed by Ansible (castle, roles/nativelink).
+# NativeLink {{ nativelink_version }} on the same userland as Flowion's farm worker:
+# build actions run in this image, so it is the farm's base plus Chrome's libraries.
+FROM {{ nativelink_base_image }}
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      tini \
+      {{ nativelink_chrome_packages | join(" \\\n      ") }} \
+ && rm -rf /var/lib/apt/lists/* \
+ && install -d -o 65534 -g 65534 {{ nativelink_action_home }}
+
+COPY --chmod=0755 nativelink /usr/local/bin/nativelink
+
+# nobody, as on the farm: an action has no more rights than it needs.
+USER 65534:65534
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/nativelink"]
+CMD ["/etc/nativelink/nativelink.json5"]

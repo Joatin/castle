@@ -12,3 +12,8 @@
   hosts: incus_hosts
   roles:
     - containers
+
+- name: NativeLink (cache, scheduler and worker) in the nativelink container
+  hosts: incus_hosts
+  roles:
+    - nativelink

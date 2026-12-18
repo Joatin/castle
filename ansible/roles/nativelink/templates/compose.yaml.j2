@@ -1,0 +1,21 @@
+# Managed by Ansible (castle, roles/nativelink).
+name: nativelink
+
+services:
+  nativelink:
+    build: .
+    image: castle/nativelink:{{ nativelink_version }}
+    restart: unless-stopped
+    # The nativelink Incus container's own network: Bazel reaches port 50051 on
+    # its LAN address, and the worker API stays on 127.0.0.1 inside it.
+    network_mode: host
+    volumes:
+      # The whole Kingston: CAS, action cache, the worker's action directories.
+      - {{ nativelink_data_dir }}:/data
+      - ./nativelink.json5:/etc/nativelink/nativelink.json5:ro
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    # Let running actions finish and their results upload before a restart.
+    stop_grace_period: 2m

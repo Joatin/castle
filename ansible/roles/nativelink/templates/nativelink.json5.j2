@@ -1,0 +1,156 @@
+// Managed by Ansible (castle, roles/nativelink). NativeLink {{ nativelink_version }}.
+//
+// Cache, scheduler and worker in one process on knight. Modelled on Flowion's
+// farm (infra/charts/nativelink and infra/charts/rbe-worker in the flowion repo),
+// with the Kingston SSD in place of GCS: there is no slower tier behind it.
+// Everything lives under /data (the Kingston), on ONE filesystem, because the
+// worker hard-links inputs from the CAS into each action's directory.
+{
+  stores: [
+    {
+      // The CAS the worker reads and writes. A worker needs a fast_slow store
+      // whose fast side is a filesystem; with no shared storage behind it, the
+      // slow side discards (noop) and the fast side IS the cache.
+      name: "WORKER_FAST_SLOW_STORE",
+      fast_slow: {
+        fast: {
+          filesystem: {
+            content_path: "/data/cas/content",
+            temp_path: "/data/cas/tmp",
+            eviction_policy: {
+              max_bytes: {{ nativelink_cas_max_bytes | int }},
+            },
+          },
+        },
+        slow: {
+          noop: {},
+        },
+      },
+    },
+    {
+      // What Bazel talks to. verify_size rejects a blob whose length does not
+      // match its digest, so a truncated upload fails at write time instead of
+      // becoming a corrupt output at read time (as on the farm).
+      name: "CAS_MAIN_STORE",
+      verify: {
+        verify_size: true,
+        backend: { ref_store: { name: "WORKER_FAST_SLOW_STORE" } },
+      },
+    },
+    {
+      name: "AC_RAW_STORE",
+      filesystem: {
+        content_path: "/data/ac/content",
+        temp_path: "/data/ac/tmp",
+        eviction_policy: {
+          max_bytes: {{ nativelink_ac_max_bytes | int }},
+        },
+      },
+    },
+    {
+      // The CAS evicts least-recently-used blobs when it is full, which can
+      // leave an action-cache entry pointing at outputs that are gone. This
+      // store reads such an entry as a MISS, so the action runs again instead
+      // of Bazel being told its outputs exist and then failing to fetch them.
+      name: "AC_MAIN_STORE",
+      completeness_checking: {
+        backend: { ref_store: { name: "AC_RAW_STORE" } },
+        cas_store: { ref_store: { name: "CAS_MAIN_STORE" } },
+      },
+    },
+  ],
+
+  schedulers: [
+    {
+      name: "MAIN_SCHEDULER",
+      simple: {
+        // What an action may ask a worker for, as on the farm. Bazel sends no
+        // exec_properties today, so the one worker always qualifies.
+        supported_platform_properties: {
+          cpu_count: "minimum",
+          memory_kb: "minimum",
+        },
+      },
+    },
+  ],
+
+  workers: [
+    {
+      local: {
+        name: "knight",
+        // The scheduler in this same process, on the private listener below.
+        worker_api_endpoint: {
+          uri: "grpc://127.0.0.1:50061",
+        },
+        cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
+        upload_action_result: {
+          ac_store: "AC_MAIN_STORE",
+        },
+        work_directory: "/data/work",
+        platform_properties: {
+{% for key, value in nativelink_worker_platform_properties.items() %}
+          {{ key }}: { values: [{{ value | string | to_json }}] },
+{% endfor %}
+        },
+        max_inflight_tasks: {{ nativelink_max_inflight_tasks | int }},
+        max_action_timeout_s: {{ nativelink_max_action_timeout_s | int }},
+        additional_environment: {
+          HOME: { value: {{ nativelink_action_home | to_json }} },
+        },
+      },
+    },
+  ],
+
+  servers: [
+    {
+      // Bazel clients on the LAN. Reachable only from the Rack network and the
+      // admin Mac (UniFi zone policy). No authentication: everyone who can
+      // reach it may read and write the cache (a deliberate choice).
+      name: "public",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:50051",
+        },
+      },
+      services: {
+        cas: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, cas_store: "CAS_MAIN_STORE" },
+        ],
+        ac: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, ac_store: "AC_MAIN_STORE" },
+        ],
+        execution: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, cas_store: "CAS_MAIN_STORE", scheduler: "MAIN_SCHEDULER" },
+        ],
+        capabilities: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, remote_execution: { scheduler: "MAIN_SCHEDULER" } },
+        ],
+        bytestream: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, cas_store: "CAS_MAIN_STORE" },
+        ],
+        // GET http://<address>:50051/status
+        health: {},
+      },
+    },
+    {
+      // Where the worker registers. Loopback only: nothing on the LAN can
+      // register as a worker and receive (or answer) build actions.
+      name: "worker_api",
+      listener: {
+        http: {
+          socket_address: "127.0.0.1:50061",
+        },
+      },
+      services: {
+        worker_api: {
+          scheduler: "MAIN_SCHEDULER",
+        },
+      },
+    },
+  ],
+
+  global: {
+    // Below the container's nofile limit (compose.yaml: 65536).
+    max_open_files: 24576,
+  },
+}

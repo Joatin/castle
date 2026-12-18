@@ -15,11 +15,18 @@ This first version:
 
 | Name | CPU | RAM | Disk |
 |---|---|---|---|
-| nativelink | 4 | 6 GiB | 32 GiB |
-| agents | 8 | 16 GiB | 200 GiB |
-| gha-flowion | 4 | 6 GiB | 64 GiB |
+| nativelink | 16 | 18 GiB | 32 GiB + the whole Kingston |
+| agents | 4 | 8 GiB | 200 GiB |
+| gha-flowion | 2 | 3 GiB | 64 GiB |
 
-NativeLink, the agents and the GitHub runner themselves come in the next step.
+  Most of the CPU goes to `nativelink`, because it runs the build actions. The other two
+  mostly wait for those actions and only run Bazel's client.
+- runs **NativeLink** in `nativelink`: cache, scheduler and worker in one process
+  (`roles/nativelink`), on the Kingston. Build actions run in the same userland as
+  Flowion's farm worker (`python:3.12-slim-bookworm` by digest plus Chrome's libraries),
+  so an action behaves the same at home as on the farm.
+
+The GitHub runner and the agent environment come in a later step.
 
 ## 1. Install Debian on Knight
 
@@ -85,6 +92,24 @@ The playbook prints each container's LAN address at the end. You can SSH straigh
 
 When key login works, set `ssh_disable_password_login: true` in `ansible/group_vars/all.yml` and run the playbook again.
 
+## Using NativeLink from Bazel
+
+NativeLink answers at `grpc://<nativelink's address>:50051`, instance `main` (the playbook
+prints the address at the end; reserve it in UniFi). It speaks the same protocol as Flowion's
+farm, so the farm's `rbe` config works with the address swapped:
+
+```sh
+bazelisk build --config=rbe \
+  --remote_executor=grpc://192.168.10.196:50051 \
+  --remote_cache=grpc://192.168.10.196:50051 \
+  //some:target
+```
+
+Health: `curl http://192.168.10.196:50051/status`. Logs: `sudo incus exec nativelink -- docker logs -f nativelink-nativelink-1`.
+There is no authentication: everything that can reach port 50051 (the Rack network and the
+admin Mac) may read and write the cache and submit actions. The worker API is on loopback only,
+so nothing on the network can register as a worker.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac
@@ -114,7 +139,6 @@ When key login works, set `ssh_disable_password_login: true` in `ansible/group_v
 
 ## Next steps
 
-- NativeLink (cache, scheduler and worker) in `nativelink`
 - GitHub Actions runner for Flowion in `gha-flowion`
 - Agent environment in `agents`
 - NUT client pointing at the UniFi UPS
