@@ -11,7 +11,7 @@ admin_ssh_pubkey_file: ~/.ssh/id_ed25519.pub
 # A stolen SSH key alone is then not enough to get root.
 
 # Leave false until you have confirmed key login works, then set true and re-run.
-ssh_disable_password_login: false
+ssh_disable_password_login: true
 
 # Only these addresses may reach SSH on the host. Everything else is dropped.
 # The admin Mac only: a fixed IP in UniFi (and a fixed private Wi-Fi address on the
