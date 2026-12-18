@@ -34,6 +34,9 @@ incus_image: images:debian/13
 containers:
   - name: nativelink
     cpu: 16
+    # Highest CPU priority (Incus's default, 10): when cores are contended,
+    # the build actions come first.
+    cpu_priority: 10
     memory: 14GiB
     disk: 32GiB
     docker: true
@@ -44,9 +47,12 @@ containers:
         path: /var/cache/nativelink
 
   - name: agents
-    # Room for 6 agents: each is Claude Code plus a Bazel client with its JVM
-    # capped at 2 GiB (roles/agents). If they all analyse at once, they queue.
-    cpu: 4
+    # Room for 6 agents: each is Claude Code plus a Bazel client (roles/agents).
+    # Bazel's cold analysis is CPU-bound (64 s for //services/... on 4 CPUs at a
+    # load of 17.5, 2026-12-18), so agents may use every thread knight has, at a
+    # lower priority than nativelink: idle cores go to analysis, busy ones to builds.
+    cpu: 20
+    cpu_priority: 5
     memory: 12GiB
     disk: 200GiB
     docker: true

@@ -3,10 +3,11 @@
 # Every build and test runs on knight's NativeLink: Flowion's --config=knight.
 # On Linux, Flowion's tools/bazel passes straight through (no farm routing, no
 # build slots), so without this a plain `bazelisk test //x` would compile here,
-# on the agents container's 4 CPUs, instead of on nativelink's 16.
+# in the agents container, instead of on nativelink's worker.
 build --config=knight
 
-# Up to six agents share 12 GiB: cap each Bazel server's heap, and let an idle
-# server exit after 30 minutes so a finished session gives its memory back.
+# Up to six agents share 12 GiB: cap each Bazel server's heap. A server peaked
+# at 380 MB analysing //services/... (2026-12-18), so keep it warm for 3 hours:
+# a cold analysis costs about a minute, a warm one about a second.
 startup --host_jvm_args=-Xmx2g
-startup --max_idle_secs=1800
+startup --max_idle_secs=10800

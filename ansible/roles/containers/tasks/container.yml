@@ -53,6 +53,7 @@
     limits.cpu {{ ct.cpu }}
     limits.memory {{ ct.memory }}
     boot.autostart true
+    limits.cpu.priority {{ ct.cpu_priority | default(10) }}
     EOF
     echo "changed=$changed"
   args:
