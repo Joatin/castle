@@ -4,7 +4,8 @@ all:
       hosts:
         knight:
           # Use the IP you reserve for Knight in UniFi, or a DNS name that resolves to it.
-          ansible_host: knight.lan
+          # The router hands out `localdomain` as the search domain.
+          ansible_host: knight.localdomain
           # The user you created during the Debian install.
-          ansible_user: admin
+          ansible_user: joatin
           ansible_become: true

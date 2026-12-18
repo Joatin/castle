@@ -17,6 +17,28 @@
   when: ct_info.rc != 0
   changed_when: true
 
+- name: "Create and attach storage volumes for {{ ct.name }}"
+  ansible.builtin.shell: |
+    set -o pipefail
+    changed=0
+    if ! incus storage volume show {{ v.pool }} {{ v.name }} >/dev/null 2>&1; then
+      incus storage volume create {{ v.pool }} {{ v.name }}
+      changed=1
+    fi
+    if ! incus config device get {{ ct.name }} {{ v.name }} source >/dev/null 2>&1; then
+      incus config device add {{ ct.name }} {{ v.name }} disk pool={{ v.pool }} source={{ v.name }} path={{ v.path }}
+      changed=1
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  loop: "{{ ct.volumes | default([]) }}"
+  loop_control:
+    loop_var: v
+    label: "{{ v.pool }}/{{ v.name }} -> {{ v.path }}"
+  register: ct_volumes
+  changed_when: "'changed=1' in ct_volumes.stdout"
+
 - name: "Keep limits in sync for {{ ct.name }}"
   ansible.builtin.shell: |
     set -o pipefail

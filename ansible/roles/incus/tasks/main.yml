@@ -24,6 +24,13 @@
   ansible.builtin.set_fact:
     incus_nic: "{{ incus_parent_nic if incus_parent_nic | length > 0 else ansible_default_ipv4.interface }}"
 
+- name: Create the LVM volume for the storage pool
+  community.general.lvol:
+    vg: "{{ incus_pool_vg }}"
+    lv: "{{ incus_pool_lv }}"
+    size: "{{ incus_pool_size }}"
+    shrink: false
+
 - name: Check whether Incus is already initialised
   ansible.builtin.command: "incus storage show {{ incus_pool_name }}"
   register: incus_pool
@@ -40,4 +47,34 @@
 - name: Initialise Incus
   ansible.builtin.shell: incus admin init --preseed < /root/incus-preseed.yaml
   when: incus_pool.rc != 0
+  changed_when: true
+
+- name: Check whether the cache pool exists
+  ansible.builtin.command: "incus storage show {{ incus_cache_pool_name }}"
+  register: incus_cache_pool
+  changed_when: false
+  failed_when: false
+
+- name: Look for anything already on the cache disk
+  ansible.builtin.command: "blkid -p {{ incus_cache_pool_source }}"
+  register: cache_disk_signature
+  changed_when: false
+  failed_when: false
+  when: incus_cache_pool.rc != 0
+
+- name: Refuse to format a cache disk that is not blank
+  ansible.builtin.fail:
+    msg: >-
+      {{ incus_cache_pool_source }} is not blank ({{ cache_disk_signature.stdout }}).
+      If it really is the cache disk, wipe it first with
+      sudo wipefs -a {{ incus_cache_pool_source }} and run again.
+  when:
+    - incus_cache_pool.rc != 0
+    - cache_disk_signature.rc == 0
+
+- name: Create the cache pool on the whole SATA SSD
+  ansible.builtin.command: >-
+    incus storage create {{ incus_cache_pool_name }} {{ incus_cache_pool_driver }}
+    source={{ incus_cache_pool_source }}
+  when: incus_cache_pool.rc != 0
   changed_when: true

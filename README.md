@@ -5,9 +5,11 @@ Ansible for the home rack. The first host is **knight** (i9-10900K, 32 GB) runni
 This first version:
 
 - upgrades Debian, installs host tools (SMART, sensors, NUT client and so on) and reports disk health
-- sets up your SSH key, passwordless sudo and higher inotify limits for Bazel
+- sets the hostname, sets up your SSH key, sudo that always asks for a password, and higher inotify limits for Bazel
 - installs Incus (with VM support) and initialises it with:
-  - a btrfs storage pool (350 GiB loop file on the NVMe), so every container gets a real disk limit
+  - a btrfs storage pool on its own 360 GiB LVM volume on the NVMe, so every container gets a real disk limit
+  - a second pool, `cache`, on the **whole** Kingston SATA SSD (894 GiB), reserved for the Bazel/NativeLink
+    cache: `nativelink` gets one volume on it with no size limit, at `/var/cache/nativelink`
   - a default profile where containers get their own LAN address from UniFi via macvlan
 - creates three unprivileged Debian 13 containers with Docker:
 
@@ -21,11 +23,19 @@ NativeLink, the agents and the GitHub runner themselves come in the next step.
 
 ## 1. Install Debian on Knight
 
-1. Install Debian 13 from the netinst ISO onto the 500 GB NVMe. Guided partitioning, whole disk, ext4 is fine.
-2. Hostname `knight`. **Leave the root password empty**: the user you create then gets sudo automatically.
-3. In the software selection, pick only **SSH server** and **standard system utilities** (no desktop).
-4. Reserve Knight's IP in UniFi.
-5. Leave the SATA SSD untouched for now. It becomes the NativeLink cache in a later step.
+1. Install Debian 13 from the netinst ISO onto the 500 GB NVMe.
+2. Hostname `knight`, domain `localdomain` (what the router hands out).
+3. **Set a root password** and keep it in Dashlane. SSH never accepts it, but the emergency
+   shell asks for it when boot fails early (a bad `/etc/fstab`, say). With root locked you
+   would be stuck at the console.
+4. Create your user (`joatin`, the `ansible_user` in `ansible/inventory.yml`).
+5. Partitioning: **Guided – use entire disk and set up LVM** on the NVMe, and give guided
+   partitioning only **~100 GB** of the volume group. The rest stays free for the Incus pool,
+   which the playbook creates as its own LVM volume (`incus_pool_*` in `host_vars/knight.yml`).
+6. In the software selection, pick only **SSH server** and **standard system utilities** (no desktop).
+7. Reserve Knight's IP in UniFi.
+8. Leave the SATA SSD out of the install. The playbook turns the whole disk into the `cache` pool,
+   but only if it is blank: wipe it once with `sudo wipefs -a /dev/disk/by-id/ata-KINGSTON_…`.
 
 ## 2. Prepare your machine
 
@@ -34,15 +44,16 @@ NativeLink, the agents and the GitHub runner themselves come in the next step.
 brew install ansible
 
 # Give your key to the user on Knight (asks for the password once)
-ssh-copy-id admin@knight.lan
-```
+ssh-copy-id -i ~/.ssh/id_ed25519.pub joatin@knight.localdomain
 
-Change `ansible_user` in `ansible/inventory.yml` if your user is not called `admin`.
+# A root password means Debian does not install sudo: add it once (asks for the root password)
+ssh -t joatin@knight.localdomain 'su - -c "apt-get install -y sudo && adduser joatin sudo"'
+```
 
 If you reinstalled Knight and SSH complains about a changed host key:
 
 ```sh
-ssh-keygen -R knight.lan
+ssh-keygen -R knight.localdomain
 ```
 
 ## 3. Run it
@@ -66,8 +77,8 @@ The playbook is safe to run again. It only creates what is missing and keeps CPU
 ## 4. Check the result
 
 ```sh
-ssh admin@knight.lan incus list
-ssh admin@knight.lan incus exec agents -- docker run --rm hello-world
+ssh -t joatin@knight.localdomain sudo incus list
+ssh -t joatin@knight.localdomain sudo incus exec agents -- docker run --rm hello-world
 ```
 
 The playbook prints each container's LAN address at the end. You can SSH straight into them as root with your key.
@@ -76,12 +87,15 @@ When key login works, set `ssh_disable_password_login: true` in `ansible/group_v
 
 ## Security
 
-- **Before the first run**, set `ssh_allowed_cidrs` in `group_vars/all.yml` to the rack/admin VLAN
-  and the network you run Ansible from. The playbook stops if your own address is not in the list.
-- SSH: no root login, only the `admin` user, max 3 tries, no agent or X11 forwarding.
+- **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac
+  (`192.168.1.83/32`, a fixed IP in UniFi). The playbook stops if your own address is not in the list.
+- In UniFi, Knight and its containers live on the `Rack` network (VLAN 10, `192.168.10.0/24`) in a zone
+  of their own: home ↔ Rack is blocked both ways, and one policy lets only the admin Mac in.
+  The Mac needs **Private Wi-Fi address: Fixed**, or its address changes and it locks itself out.
+- SSH: no root login, only the `ansible_user`, max 3 tries, no agent or X11 forwarding.
 - Once key login works, set `ssh_disable_password_login: true` and run again.
 - sudo always asks for a password (5 min cache). A stolen SSH key alone does not give root.
-- `admin` is **not** in `incus-admin`: that group is root-equivalent. Use `sudo incus ...`.
+- The `ansible_user` is **not** in `incus-admin`: that group is root-equivalent. Use `sudo incus ...`.
 - Host firewall drops all inbound except SSH from `ssh_allowed_cidrs` (and Tailscale if enabled).
   Containers use macvlan, so their traffic does not pass this firewall: filter it in UniFi.
 - Security updates install automatically (unattended-upgrades).
@@ -100,7 +114,6 @@ When key login works, set `ssh_disable_password_login: true` in `ansible/group_v
 
 ## Next steps
 
-- SATA SSD as a separate storage pool for the NativeLink cache
 - NativeLink (cache, scheduler and worker) in `nativelink`
 - GitHub Actions runner for Flowion in `gha-flowion`
 - Agent environment in `agents`

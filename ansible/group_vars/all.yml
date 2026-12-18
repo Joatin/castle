@@ -1,20 +1,24 @@
 # Shared settings for every host.
 timezone: Europe/Stockholm
 
+# The search domain the router hands out over DHCP.
+host_domain: localdomain
+
 # Public key that gets access to the host and to every container.
 admin_ssh_pubkey_file: ~/.ssh/id_ed25519.pub
 
-# sudo always asks for the admin user's password. Run Ansible with -K.
+# sudo always asks for the Ansible user's password. Run Ansible with -K.
 # A stolen SSH key alone is then not enough to get root.
 
 # Leave false until you have confirmed key login works, then set true and re-run.
 ssh_disable_password_login: false
 
-# Only these networks may reach SSH on the host. Everything else is dropped.
-# Set this to your rack/admin VLAN and the IP of the machine you manage from.
-# 100.64.0.0/10 is Tailscale.
+# Only these addresses may reach SSH on the host. Everything else is dropped.
+# The admin Mac only: a fixed IP in UniFi (and a fixed private Wi-Fi address on the
+# Mac), matching the UniFi policy that lets only this Mac into the Rack zone.
+# 100.64.0.0/10 is Tailscale, used only if tailscale_enabled is true.
 ssh_allowed_cidrs:
-  - 192.168.10.0/24
+  - 192.168.1.83/32
   - 100.64.0.0/10
 
 # Install Tailscale. Join it by hand once with: sudo tailscale up

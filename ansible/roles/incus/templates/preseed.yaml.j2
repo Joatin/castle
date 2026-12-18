@@ -2,7 +2,7 @@ storage_pools:
   - name: {{ incus_pool_name }}
     driver: {{ incus_pool_driver }}
     config:
-      size: {{ incus_pool_size }}
+      source: /dev/{{ incus_pool_vg }}/{{ incus_pool_lv }}
 
 profiles:
   - name: default
