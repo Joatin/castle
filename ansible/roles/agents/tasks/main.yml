@@ -169,6 +169,30 @@
   register: agents_unit
   changed_when: "'changed=1' in agents_unit.stdout"
 
+- name: Name the container for the Claude app ({{ agents_pretty_hostname }})
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ agents_container }}
+    changed=0
+    if [ "$(incus exec "$c" -- hostname)" != "{{ agents_hostname }}" ]; then
+      incus exec "$c" -- hostnamectl set-hostname {{ agents_hostname }}
+      changed=1
+    fi
+    if [ "$(incus exec "$c" -- hostnamectl --pretty)" != "{{ agents_pretty_hostname }}" ]; then
+      incus exec "$c" -- hostnamectl set-hostname --pretty "{{ agents_pretty_hostname }}"
+      changed=1
+    fi
+    if ! incus exec "$c" -- grep -qx "127.0.1.1[[:space:]]{{ agents_hostname }}" /etc/hosts; then
+      incus exec "$c" -- sed -i '/^127\.0\.1\.1[[:space:]]/d' /etc/hosts
+      incus exec "$c" -- sh -c 'echo "127.0.1.1 {{ agents_hostname }}" >> /etc/hosts'
+      changed=1
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_name
+  changed_when: "'changed=1' in agents_name.stdout"
+
 - name: Has the agent user logged in to Claude?
   ansible.builtin.command: >-
     incus exec {{ agents_container }} -- test -s {{ agents_home }}/.claude/.credentials.json
@@ -191,7 +215,7 @@
     c={{ agents_container }}
     changed=0
     incus exec "$c" -- systemctl is-enabled --quiet claude-remote-control || { incus exec "$c" -- systemctl enable claude-remote-control; changed=1; }
-    if [ "{{ agents_unit is changed }}" = "True" ]; then
+    if [ "{{ agents_unit is changed or agents_name is changed }}" = "True" ]; then
       incus exec "$c" -- systemctl restart claude-remote-control; changed=1
     elif ! incus exec "$c" -- systemctl is-active --quiet claude-remote-control; then
       incus exec "$c" -- systemctl start claude-remote-control; changed=1

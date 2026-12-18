@@ -30,6 +30,11 @@ agents_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f
 # may run at once (each its own git worktree). Memory is the real limit:
 # agents has 12 GiB, about 2 GiB per session.
 agents_remote_control_name: knight
+# The Claude app lists the machine by its hostname, so give the container a
+# clearer one than its Incus name. The pretty name may hold spaces; the
+# hostname may not.
+agents_hostname: flowion-agents
+agents_pretty_hostname: Flowion Agents
 agents_capacity: 6
 
 # The repository the agents work on.
