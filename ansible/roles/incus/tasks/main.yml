@@ -6,6 +6,20 @@
       - ovmf
     state: present
 
+- name: Look for the Incus binary
+  ansible.builtin.stat:
+    path: /usr/bin/incus
+  register: incus_bin
+
+- name: In a dry run before Incus is installed, the rest of this role cannot be checked
+  ansible.builtin.debug:
+    msg: Incus is not installed yet, so --check stops here. The real run installs it and continues.
+  when: ansible_check_mode and not incus_bin.stat.exists
+
+- name: End the Incus role for this dry run
+  ansible.builtin.meta: end_host
+  when: ansible_check_mode and not incus_bin.stat.exists
+
 - name: Give root a subordinate ID range for unprivileged containers
   ansible.builtin.lineinfile:
     path: "{{ item }}"
@@ -34,6 +48,7 @@
 - name: Check whether Incus is already initialised
   ansible.builtin.command: "incus storage show {{ incus_pool_name }}"
   register: incus_pool
+  check_mode: false
   changed_when: false
   failed_when: false
 
@@ -52,12 +67,14 @@
 - name: Check whether the cache pool exists
   ansible.builtin.command: "incus storage show {{ incus_cache_pool_name }}"
   register: incus_cache_pool
+  check_mode: false
   changed_when: false
   failed_when: false
 
 - name: Look for anything already on the cache disk
   ansible.builtin.command: "blkid -p {{ incus_cache_pool_source }}"
   register: cache_disk_signature
+  check_mode: false
   changed_when: false
   failed_when: false
   when: incus_cache_pool.rc != 0
