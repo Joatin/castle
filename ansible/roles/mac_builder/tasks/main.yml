@@ -147,7 +147,7 @@
   failed_when: mac_fence.rc == 0
 
 - name: The bridge answers locally
-  ansible.builtin.command: sudo -u {{ mac_bridge_user }} env SSH_ORIGINAL_COMMAND=ping /usr/local/libexec/flowion-mac-bridge
+  ansible.builtin.command: sudo -H -u {{ mac_bridge_user }} env SSH_ORIGINAL_COMMAND=ping /usr/local/libexec/flowion-mac-bridge
   args:
     chdir: /
   register: mac_ping
