@@ -53,7 +53,9 @@
       want="$(sha256sum "$1" | cut -d' ' -f1)"
       have="$(incus exec {{ agents_container }} -- sh -c "sha256sum '$2' 2>/dev/null | cut -d' ' -f1" || true)"
       if [ "$want" != "$have" ]; then
-        incus exec {{ agents_container }} -- install -d -m 0700 -o "$3" -g "$3" "$(dirname "$2")"
+        # Only a missing directory is made (0700: the .ssh ones). `install -d` would
+        # also chmod an existing one: it once locked the agents out of /usr/local/bin.
+        incus exec {{ agents_container }} -- sh -c "[ -d '$(dirname "$2")' ] || install -d -m 0700 -o '$3' -g '$3' '$(dirname "$2")'"
         incus file push --mode "$4" "$1" "{{ agents_container }}$2"
         incus exec {{ agents_container }} -- chown "$3:$3" "$2"
         changed=1
