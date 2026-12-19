@@ -141,6 +141,56 @@ claude remote-control --name knight --spawn worktree --capacity 6 --permission-m
 Then run the playbook again: it starts `claude-remote-control.service` and keeps it running.
 The login expires: `claude auth status --text` shows when (`Sign-in ends:`), and `/login` renews it.
 
+## The build Mac (iOS for knight's agents)
+
+Knight's agents run everything Linux can; iOS work (simulator tests, device builds, the
+owner's phone) goes to a Mac through `mac` (`roles/agents/templates/mac.j2`). Today that Mac
+is the owner's MacBook (`mac.yml -K`, `roles/mac_builder`); the Mac mini will replace it.
+
+**How it works now (MacBook, live 2026-12-19):**
+
+- A hidden standard user `agent` (no known password, SSH key only). sshd takes only `agent`,
+  and knight's key may run only `/usr/local/libexec/flowion-mac-bridge` (forced command), only
+  through the tunnel. The owner's home is 700.
+- The Mac opens the tunnel (`io.castle.mac-bridge-tunnel`, `ssh -R 127.0.0.1:2222` to
+  `tunnel@agents`), so the Rack never connects to the home network.
+- `mac` pushes the agent's commit to `~agent/flowion.git`; the bridge runs Bazel in one of two
+  queued slots (`~agent/ws/N`, each its own output base). On knight, `tools/bazel` sends an
+  agent's `host-xcode` tests there by itself.
+- Signing: `agent` has its own keychain (`flowion-signing`, also its default keychain) with the
+  development identity (SHA-1 `2EEDB928…`) and Apple's WWDR G3 intermediate, plus the
+  `match Development io.flowion.*` profiles copied from the owner. Re-import (a renewed
+  certificate): `swift scripts/export-identity.swift <SHA-1> <path>`, then `mac.yml -K`.
+- The phone: macOS shows a USB phone only to the user at the screen, and `agent` never is. So
+  the bridge stages the app in `/Users/Shared/flowion-phone`, and one sudo rule lets `agent`
+  run `flowion-phone-install`, which copies it out of the agent's reach, checks it (team
+  `CT8989UG4A`, an `io.flowion` bundle id, no link leaving the bundle) and installs it with
+  `devicectl` as the owner in the owner's session. That rule is the one door in the fence.
+
+**The Mac mini plan.** A machine of its own, so the agent can *be* the user at the screen:
+
+1. **`agent` logs in automatically at boot.** Its own `devicectl` then sees and pairs the phone
+   (`mac pair` comes back; the owner taps Trust once), and `flowion-phone-install` with its sudo
+   rule goes away: no door. The owner's admin account exists only for Ansible.
+2. **FileVault stays on.** Automatic login does not work with FileVault, so after a restart
+   the disk waits for a password. macOS 26 can unlock FileVault over SSH before anyone logs in
+   (Apple silicon, Remote Login on; reliable over Ethernet, Wi-Fi only on recent point
+   releases). So: wired Ethernet, and planned restarts through `fdesetup authrestart`. The
+   pre-boot unlock takes the admin password over SSH; it is the one password login allowed.
+3. **On the home network, like the MacBook,** not on the Rack: the tunnel keeps "the Rack
+   never connects home", and the phone (home Wi-Fi) stays reachable. Test wireless installs
+   (a paired phone on the same Wi-Fi) on the MacBook first: if they work, the phone need not
+   sit on a cable next to the mini.
+4. **Power:** `pmset` never sleeps, restart after a power failure, and (with FileVault) a way
+   to unlock after an unplanned restart (item 2).
+5. **Disk: 1 TB.** Each slot's output base grows to 20-45 GB; with the repository cache, Xcode,
+   simulator runtimes and the agent's simulators, 512 GB fills, as the MacBook nearly did.
+6. **Slots:** start at 2, then measure; an M4 Pro may take 3.
+7. **Inventory:** one more host in `mac_builders`, with `ansible_connection: ssh` instead of
+   `local`. The roles stay; the phone door becomes a variable that is off on the mini.
+8. **The MacBook afterwards:** remove `agent`, the tunnel, the sudo rule and the sshd drop-in
+   (a `state: absent` run of the role), so nothing keeps a door open on a personal machine.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac
@@ -170,6 +220,7 @@ The login expires: `claude auth status --text` shows when (`Sign-in ends:`), and
 
 ## Next steps
 
+- The Mac mini as the build Mac (plan in "The build Mac")
 - GitHub Actions runner for Flowion in `gha-flowion`
 - NUT client pointing at the UniFi UPS
 - Snapshots and backups to the UNAS
