@@ -23,9 +23,10 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
     `mac get <path>`, the path as Bazel printed it (absolute, or `bazel-out/...`).
   - `mac phone [flowion|installer]` builds the device app and installs and launches it on
     the owner's iPhone: this is how the owner sees iOS work (the `/install-phone` skill's
-    steps, done by the Mac). Say which commit is on the phone. Until the owner has paired
-    the phone with the Mac's agent user and given it a signing identity, it stops at
-    "no paired iPhone": tell the owner, and do not look for another way onto the phone.
+    steps, done by the Mac). Say which commit is on the phone. It installs through one
+    checked door (a Flowion-signed `io.flowion` app, onto the phone paired with the
+    owner); if it stops at "no paired iPhone", the phone is unplugged or locked: tell
+    the owner, and do not look for another way onto the phone. `mac devices` shows it.
   - `mac sim`, `mac screenshot shot.png` and `mac simctl ...` are for your own checks;
     the owner never watches a simulator. Look at the screenshot before you call it done.
 - **GitHub:** `gh` and git are logged in with a token for `{{ agents_repo }}` only. Land

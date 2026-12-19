@@ -20,3 +20,6 @@ mac_builder_signing_p12_pass: "{{ mac_bridge_key_dir }}/apple-development.p12.pa
 mac_builder_signing_sha1: 2EEDB928D596330DDDD7EB1F9A910F4362217799
 mac_builder_team: CT8989UG4A
 mac_builder_profile_prefix: "match Development io.flowion."
+# Where the bridge stages a built app for flowion-phone-install (agent writes,
+# the installer copies out of it as root).
+mac_builder_phone_stage: /Users/Shared/flowion-phone

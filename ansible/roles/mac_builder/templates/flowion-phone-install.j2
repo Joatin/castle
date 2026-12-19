@@ -1,0 +1,121 @@
+#!/bin/bash
+# flowion-phone-install (castle roles/mac_builder): the one door from the agent
+# user to the owner's phone. macOS shows a USB phone only to the user at the
+# screen, so `{{ mac_bridge_user }}` cannot see it; this installs an app the agent
+# built and signed onto the phone as {{ mac_builder_owner }}, and does nothing else.
+#
+#   sudo -n /usr/local/libexec/flowion-phone-install APP      install and launch
+#   sudo -n /usr/local/libexec/flowion-phone-install --check APP   validate only
+#   sudo -n /usr/local/libexec/flowion-phone-install --devices     the owner's phones
+#
+# APP is a .app the bridge staged directly under {{ mac_builder_phone_stage }}. This
+# copies it somewhere the agent cannot write, then checks the copy: a strict
+# signature by team {{ mac_builder_team }}, a bundle id under io.flowion, no link
+# that leaves the bundle. Only then does it run devicectl as the owner, inside the
+# owner's session (launchctl asuser), on the first paired physical iPhone.
+# Root only through /etc/sudoers.d/castle-flowion-phone; every call is logged
+# (`log show --predicate 'senderImagePath ENDSWITH "logger"' | grep flowion-phone`).
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+
+STAGE={{ mac_builder_phone_stage }}
+TEAM={{ mac_builder_team }}
+OWNER={{ mac_builder_owner }}
+{% raw %}
+say() { printf 'flowion-phone-install: %s\n' "$*" >&2; logger -t flowion-phone-install "$*" || true; }
+die() { say "refused: $*"; exit 2; }
+
+owner_devices() {  # the owner's devicectl list, JSON, into $1
+  [ "$(id -u)" -eq 0 ] || die "run through sudo"
+  local uid
+  uid="$(id -u "$OWNER")"
+  chown "$OWNER" "$(dirname "$1")"
+  launchctl asuser "$uid" sudo -u "$OWNER" -H xcrun devicectl list devices --quiet --json-output "$1" >/dev/null
+}
+
+if [ "${1:-}" = --devices ]; then
+  [ "$#" -eq 1 ] || die "usage: flowion-phone-install --devices"
+  work="$(mktemp -d /private/tmp/flowion-phone-install.XXXXXX)"
+  trap 'rm -rf "$work"' EXIT
+  owner_devices "$work/devices.json"
+  /usr/bin/python3 - "$work/devices.json" <<'PY'
+import json, sys
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    hw, conn = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
+    if hw.get("reality") == "physical":
+        print(f'{d.get("deviceProperties", {}).get("name", "?")}  {hw.get("marketingName", "?")}  {conn.get("pairingState", "?")}  {conn.get("tunnelState", "?")}')
+PY
+  exit 0
+fi
+
+check_only=0
+if [ "${1:-}" = --check ]; then check_only=1; shift; fi
+[ "$#" -eq 1 ] || die "usage: flowion-phone-install [--check] APP"
+
+src="$(/usr/bin/python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1")"
+case "$src" in
+  "$STAGE"/*.app) ;;
+  *) die "$1 is not a .app directly under $STAGE" ;;
+esac
+[ "$(dirname "$src")" = "$STAGE" ] || die "$1 is not directly under $STAGE"
+[ -d "$src" ] || die "$1 is not a directory"
+
+work="$(mktemp -d /private/tmp/flowion-phone-install.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+chmod 0755 "$work"
+app="$work/$(basename "$src")"
+ditto "$src" "$app"   # links stay links; the check below decides on them
+
+# No link may point outside the bundle (a link to the owner's files would be
+# copied onto the phone as the owner).
+bad="$(/usr/bin/python3 - "$app" <<'PY'
+import os, sys
+root = os.path.realpath(sys.argv[1])
+for d, dirs, files in os.walk(root):
+    for n in dirs + files:
+        p = os.path.join(d, n)
+        if os.path.islink(p):
+            t = os.path.realpath(p)
+            if t != root and not t.startswith(root + os.sep):
+                print(p[len(root) + 1:]); sys.exit(0)
+PY
+)"
+[ -z "$bad" ] || die "$bad links outside the app"
+
+codesign --verify --deep --strict "$app" 2>/dev/null || die "the signature does not verify"
+team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+[ "$team" = "$TEAM" ] || die "signed by team '$team', not $TEAM"
+id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" 2>/dev/null || true)"
+case "$id" in
+  io.flowion | io.flowion.*) ;;
+  *) die "bundle id '$id' is not io.flowion" ;;
+esac
+case "$id" in *[!A-Za-z0-9.-]*) die "bundle id '$id' has odd characters" ;; esac
+
+if [ "$check_only" -eq 1 ]; then
+  echo "$id"
+  exit 0
+fi
+
+[ "$(id -u)" -eq 0 ] || die "run through sudo"
+uid="$(id -u "$OWNER")"
+chown -R "$OWNER" "$work"
+as_owner() { launchctl asuser "$uid" sudo -u "$OWNER" -H "$@"; }
+
+json="$work/devices.json"
+owner_devices "$json"
+device="$(/usr/bin/python3 - "$json" <<'PY'
+import json, sys
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    hw, conn = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
+    if hw.get("reality") == "physical" and conn.get("pairingState") == "paired":
+        print(d["identifier"]); break
+PY
+)"
+[ -n "$device" ] || die "no paired iPhone is connected to $OWNER"
+
+say "installing $id on $device for ${SUDO_USER:-?}"
+as_owner xcrun devicectl device install app --device "$device" "$app" >&2
+as_owner xcrun devicectl device process launch --device "$device" "$id" >&2
+say "installed and launched $id on $device"
+{% endraw %}

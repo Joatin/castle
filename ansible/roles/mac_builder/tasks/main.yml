@@ -79,6 +79,37 @@
     group: wheel
     mode: "0755"
 
+# The phone: macOS shows a USB phone only to the user at the screen, so the
+# agent cannot see it. One root-owned installer, reached through one sudo rule,
+# checks an app the agent staged (team, bundle id, links) and installs it as the
+# owner, in the owner's session.
+- name: Where the bridge stages an app for the phone
+  ansible.builtin.file:
+    path: "{{ mac_builder_phone_stage }}"
+    state: directory
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "0755"
+
+- name: Install flowion-phone-install
+  ansible.builtin.template:
+    src: flowion-phone-install.j2
+    dest: /usr/local/libexec/flowion-phone-install
+    owner: root
+    group: wheel
+    mode: "0755"
+
+- name: "{{ mac_bridge_user }} may run flowion-phone-install as root, and nothing else"
+  ansible.builtin.copy:
+    content: |
+      # castle roles/mac_builder: the agent user's one door to the owner's phone.
+      {{ mac_bridge_user }} ALL=(root) NOPASSWD: /usr/local/libexec/flowion-phone-install
+    dest: /etc/sudoers.d/castle-flowion-phone
+    owner: root
+    group: wheel
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
 - name: sshd takes only {{ mac_bridge_user }}, only with a key
   ansible.builtin.template:
     src: sshd.conf.j2

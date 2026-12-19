@@ -7,8 +7,7 @@
 #   mac sim [flowion|installer]        build the simulator app at HEAD; run it on a simulator
 #   mac screenshot FILE.png [DEVICE]   a PNG of the booted simulator
 #   mac simctl ARGS...                 xcrun simctl ARGS (boot, openurl, ui appearance, ...)
-#   mac devices                        the phones and simulators the Mac sees
-#   mac pair [DEVICE]                  pair the owner's phone with the Mac's agent user (the owner taps Trust)
+#   mac devices                        the owner's phones and the Mac's booted simulators
 #   mac get PATH [FILE]                a file from the Mac's slot at HEAD, as Bazel printed it (absolute or bazel-out/...)
 #
 # Every command that builds pushes HEAD to the Mac first, so commit before you
@@ -56,7 +55,6 @@ push() {  # push HEAD to the Mac's store under this worktree's name; no hooks, n
 verb="$1"; shift
 case "$verb" in
   ping | status | devices) bridge "$verb" ;;
-  pair) bridge pair "$@" ;;
   simctl) bridge simctl "$@" ;;
   screenshot)
     [ $# -ge 1 ] || usage

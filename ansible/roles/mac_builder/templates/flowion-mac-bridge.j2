@@ -15,8 +15,8 @@
 #   sim APP SHA                            build APP's simulator bundle, run it on a simulator
 #   screenshot [DEVICE]                    PNG of a booted simulator on stdout
 #   simctl ARGS...                         xcrun simctl ARGS
-#   devices                                the phones and simulators devicectl sees
-#   pair [DEVICE]                          pair a phone with this user (the owner taps Trust)
+#   devices                                the owner's phones, and this user's simulators
+#   pair                                   how the phone gets paired (with the owner, not here)
 #   get SHA PATH                           a file from the slot at SHA (logs, outputs) on stdout
 # bash 3.2 on purpose: it is the one macOS ships.
 
@@ -27,6 +27,8 @@ export GIT_LFS_SKIP_SMUDGE=1
 export FLOWION_BAZEL_SLOTS=0
 
 SLOTS={{ mac_builder_slots }}
+PHONE_STAGE={{ mac_builder_phone_stage }}
+PHONE_INSTALL=/usr/local/libexec/flowion-phone-install
 {% raw %}
 STORE="$HOME/flowion.git"
 WS="$HOME/ws"
@@ -138,24 +140,6 @@ app_target() {
   esac
 }
 
-# The phone: the first paired physical iPhone devicectl sees, unless MAC_PHONE names one.
-phone_id() {
-  local json
-  json="$(mktemp)"
-  xcrun devicectl list devices --quiet --json-output "$json" >/dev/null
-  /usr/bin/python3 - "$json" "${MAC_PHONE:-}" <<'PY'
-import json, sys
-want = sys.argv[2]
-for d in json.load(open(sys.argv[1]))["result"]["devices"]:
-    hw, conn = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
-    if hw.get("reality") != "physical" or conn.get("pairingState") != "paired":
-        continue
-    if want and want not in (d.get("identifier"), hw.get("udid"), d.get("deviceProperties", {}).get("name")):
-        continue
-    print(d["identifier"]); break
-PY
-}
-
 booted_sim() {
   local id
   id="$(xcrun simctl list devices booted -j | /usr/bin/python3 -c 'import json, sys
@@ -195,26 +179,16 @@ case "$verb" in
     exec xcrun simctl ${rest[@]+"${rest[@]}"}
     ;;
   devices)
-    exec xcrun devicectl list devices
+    say "the owner's phones (name, model, pairing, tunnel):"
+    sudo -n "$PHONE_INSTALL" --devices
+    say "this user's simulators:"
+    exec xcrun simctl list devices booted
     ;;
   pair)
-    # Pairing is per macOS user: the owner's pairing does not reach this one.
-    device="${rest[0]:-}"
-    if [ -z "$device" ]; then
-      json="$(mktemp)"
-      xcrun devicectl list devices --quiet --json-output "$json" >/dev/null
-      device="$(/usr/bin/python3 - "$json" <<'PY'
-import json, sys
-for d in json.load(open(sys.argv[1]))["result"]["devices"]:
-    if d.get("hardwareProperties", {}).get("reality") == "physical" \
-       and d.get("connectionProperties", {}).get("pairingState") != "paired":
-        print(d["identifier"]); break
-PY
-)"
-      [ -n "$device" ] || die "no unpaired phone in sight: connect it by USB, unlock it, then pair again"
-    fi
-    say "pairing $device: unlock the phone, tap Trust and enter its passcode"
-    exec xcrun devicectl manage pair --device "$device"
+    # macOS shows a USB phone only to the user at the screen, so this user never
+    # sees it: the phone stays paired with the owner, and flowion-phone-install
+    # installs as the owner. Pairing is the owner's: Xcode, Devices and Simulators.
+    die "the phone pairs with the owner, not here: plug it in, unlock it, tap Trust; then \`mac devices\`"
     ;;
   screenshot)
     shot="$(mktemp "${TMPDIR:-/tmp}/bridge-shot.XXXXXX").png"
@@ -255,12 +229,17 @@ PY
       phone)
         [ "${#rest[@]}" -eq 2 ] || die "phone flowion|installer SHA"
         app_target "${rest[0]}"; checkout "${rest[1]}"
-        device="$(phone_id)"
-        [ -n "$device" ] || die "no paired iPhone is connected (xcrun devicectl list devices)"
         app="$(app_of "//clients/${rest[0]}/ios:device_app" --ios_multi_cpus=arm64)"
         id="$(bundle_id "$app")"
-        xcrun devicectl device install app --device "$device" "$app" >&2
-        xcrun devicectl device process launch --device "$device" "$id" >&2
+        # Staged where the owner's installer reads it; it copies, checks and
+        # installs as the owner, who alone sees the phone.
+        staged="$PHONE_STAGE/$(uuidgen).app"
+        ditto "$app" "$staged"
+        chmod -R a+rX "$staged"
+        rc=0
+        sudo -n "$PHONE_INSTALL" "$staged" || rc=$?
+        rm -rf "$staged" "$(dirname "$(dirname "$app")")"
+        [ "$rc" -eq 0 ] || exit "$rc"
         say "on the phone: ${rest[0]} ($id) at $(git rev-parse --short HEAD)"
         ;;
       sim)
