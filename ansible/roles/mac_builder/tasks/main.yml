@@ -87,6 +87,12 @@
     group: wheel
     mode: "0644"
 
+# macOS makes them when Remote Login first starts; the check below needs them first.
+- name: sshd's host keys
+  ansible.builtin.command: ssh-keygen -A
+  args:
+    creates: /etc/ssh/ssh_host_ed25519_key
+
 # A drop-in cannot be validated alone (validate's %s), so check the whole config.
 - name: sshd's configuration is valid
   ansible.builtin.command: /usr/sbin/sshd -t
