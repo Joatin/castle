@@ -3,6 +3,11 @@
   roles:
     - debian_host
 
+- name: The NVIDIA driver on the host, for containers with gpu true
+  hosts: incus_hosts
+  roles:
+    - nvidia_host
+
 - name: Install and initialise Incus
   hosts: incus_hosts
   roles:
@@ -27,3 +32,8 @@
   hosts: incus_hosts
   roles:
     - gha_runner
+
+- name: Model training for Nebula in the nebula container, on the GPU
+  hosts: incus_hosts
+  roles:
+    - nebula

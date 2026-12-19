@@ -1,0 +1,26 @@
+# The NVIDIA driver on the host, headless: the kernel module and the tools to
+# see the card, no X. Containers get the card with a `gpu: true` entry in
+# host_vars `containers`, and install the SAME version's user-space libraries
+# (roles/nebula), so the two are held at one version and bumped together.
+#
+# 550 is Debian 13's driver and supports the GTX 1080 Ti (Pascal). PyTorch's
+# CUDA 12.6 wheels need >= 525; PyTorch drops Pascal from its CUDA 12.8 and
+# 13 builds, and 2.14 is its last release with CUDA 12.x wheels.
+# nvidia_driver_version is in host_vars: roles/nebula needs it too.
+
+# The driver itself, pinned to nvidia_driver_version and held.
+nvidia_host_packages:
+  - nvidia-kernel-dkms
+  - nvidia-smi
+  - libnvidia-ml1
+  - libnvidia-cfg1
+
+# Helpers from contrib with their own version numbers (persistenced
+# 550.163.01-1, modprobe 570.133.07-1 in trixie), so not pinned to the driver's.
+nvidia_host_tools:
+  - nvidia-persistenced
+  - nvidia-modprobe
+
+# Installing the driver for the first time needs a reboot (nouveau holds the
+# card until then). Every container autostarts afterwards.
+nvidia_allow_reboot: true

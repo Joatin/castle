@@ -63,6 +63,28 @@ containers:
     disk: 64GiB
     docker: true
 
+  - name: nebula
+    # Model training for the Nebula project, with the GTX 1080 Ti (gpu: true,
+    # roles/nvidia_host). Used now and then, so its ceiling overcommits
+    # knight's 32 GB with the others (owner's choice, 2026-12-19): ceilings, not
+    # reservations. If a big build, six agents and a training run all peak at
+    # once, the kernel kills something. Same CPU priority as agents: builds first.
+    cpu: 20
+    cpu_priority: 5
+    memory: 10GiB
+    disk: 32GiB
+    gpu: true
+    # Datasets and checkpoints, on the NVMe (the Kingston is the Bazel cache's).
+    volumes:
+      - pool: default
+        name: nebula-data
+        path: /data
+        size: 100GiB
+
+# The NVIDIA driver on the host (roles/nvidia_host) and the same version's
+# libraries in nebula (roles/nebula). Held in both; bump here, then reboot.
+nvidia_driver_version: "550.163.01-2"
+
 # NativeLink in the nativelink container: cache, scheduler and worker in one
 # process (roles/nativelink). Bazel reaches it at grpc://<nativelink's IP>:50051.
 nativelink_version: "1.10.2"

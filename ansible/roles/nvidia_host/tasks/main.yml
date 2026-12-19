@@ -1,0 +1,104 @@
+- name: Add Debian's non-free and contrib components (the NVIDIA driver and its helpers)
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/non-free.list
+    mode: "0644"
+    content: |
+      # Managed by Ansible (castle, roles/nvidia_host).
+      deb http://deb.debian.org/debian/ trixie contrib non-free
+      deb http://deb.debian.org/debian/ trixie-updates contrib non-free
+      deb http://security.debian.org/debian-security trixie-security contrib non-free
+  register: nvidia_sources
+
+- name: Install the kernel headers DKMS builds against
+  ansible.builtin.apt:
+    name: linux-headers-amd64
+    state: present
+    update_cache: "{{ nvidia_sources is changed }}"
+
+- name: Install the NVIDIA driver {{ nvidia_driver_version }} (headless)
+  ansible.builtin.apt:
+    name: "{{ nvidia_host_packages | map('regex_replace', '$', '=' ~ nvidia_driver_version) | list }}"
+    state: present
+    install_recommends: false
+    allow_change_held_packages: true
+  register: nvidia_installed
+
+- name: Install the driver's helpers (persistenced, modprobe)
+  ansible.builtin.apt:
+    name: "{{ nvidia_host_tools }}"
+    state: present
+    install_recommends: false
+
+- name: Hold the driver at that version (bumped on purpose, with the containers' copy)
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: hold
+  loop: "{{ nvidia_host_packages }}"
+
+# Debian links these two into /etc/modprobe.d only with the full (X) driver
+# package. Headless, nothing does: nouveau keeps the card, and `modprobe
+# nvidia` cannot find Debian's module, which is named nvidia-current (both seen
+# 2026-12-19, first boot after the install). /etc/nvidia/current follows the
+# driver version through Debian's alternatives.
+- name: Link Debian's nouveau blacklist and nvidia -> nvidia-current module rules
+  ansible.builtin.file:
+    src: "/etc/nvidia/current/{{ item }}"
+    dest: "/etc/modprobe.d/{{ item }}"
+    state: link
+  loop:
+    - nvidia-blacklists-nouveau.conf
+    - nvidia-modprobe.conf
+  register: nvidia_modprobe_links
+
+- name: Rebuild the initramfs so nouveau is blocked from early boot too
+  ansible.builtin.command: update-initramfs -u
+  when: nvidia_modprobe_links is changed
+  changed_when: true
+
+- name: Load nvidia-uvm (and with it nvidia) at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/nvidia-uvm.conf
+    mode: "0644"
+    content: "nvidia-uvm\n"
+
+- name: Install the unit that creates the device nodes at boot
+  ansible.builtin.copy:
+    src: nvidia-uvm-nodes.service
+    dest: /etc/systemd/system/nvidia-uvm-nodes.service
+    mode: "0644"
+
+- name: Enable it
+  ansible.builtin.systemd_service:
+    name: nvidia-uvm-nodes.service
+    enabled: true
+    daemon_reload: true
+
+- name: Is the NVIDIA module loaded?
+  ansible.builtin.shell: grep -q '^nvidia ' /proc/modules
+  register: nvidia_loaded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reboot into the NVIDIA driver (nouveau held the card until now)
+  ansible.builtin.reboot:
+    msg: "castle: rebooting into the NVIDIA driver"
+    reboot_timeout: 900
+  when:
+    - nvidia_loaded.rc != 0
+    - nvidia_allow_reboot | bool
+
+- name: Start the device-node unit
+  ansible.builtin.systemd_service:
+    name: nvidia-uvm-nodes.service
+    state: started
+
+- name: The host sees the card
+  ansible.builtin.command: nvidia-smi -L
+  register: nvidia_smi
+  changed_when: false
+  check_mode: false
+
+- name: Card
+  ansible.builtin.debug:
+    msg: "{{ nvidia_smi.stdout }}"

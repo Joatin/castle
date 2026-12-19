@@ -1,0 +1,60 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/nebula).
+# Long runs on knight's GPU that outlive the SSH session that started them.
+# Each run is a transient systemd user unit (run-NAME) with its output in
+# ~/runs/NAME.log, so a coding agent on the Mac can start one, disconnect,
+# and come back for its status and log.
+#
+#   nebula-run start NAME [--] CMD...   start CMD in the current directory
+#   nebula-run status [NAME]            every run, or one, with its exit result
+#   nebula-run logs NAME [-f]           the run's output (-f follows it)
+#   nebula-run stop NAME                stop it (SIGTERM, then SIGKILL after 90 s)
+#   nebula-run gpu                      nvidia-smi
+set -euo pipefail
+
+runs="$HOME/runs"
+mkdir -p "$runs"
+
+usage() { sed -n '/^#   nebula-run/s/^#   //p' "$0" >&2; exit 2; }
+name_ok() {
+  [[ "${1:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$ ]] || { echo "nebula-run: bad run name '${1:-}'" >&2; exit 2; }
+}
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  start)
+    name="${1:-}"; name_ok "$name"; shift
+    [ "${1:-}" = "--" ] && shift
+    [ $# -gt 0 ] || usage
+    if systemctl --user is-active --quiet "run-$name"; then
+      echo "nebula-run: run-$name is already running" >&2; exit 1
+    fi
+    log="$runs/$name.log"
+    printf '=== %s start in %s: %s\n' "$(date -Is)" "$PWD" "$*" >>"$log"
+    systemd-run --user --quiet --collect --unit="run-$name" --same-dir \
+      --property=StandardOutput=append:"$log" --property=StandardError=append:"$log" \
+      --property=TimeoutStopSec=90 -- "$@"
+    echo "started run-$name; log: $log"
+    ;;
+  status)
+    if [ -n "${1:-}" ]; then
+      name_ok "$1"
+      systemctl --user show "run-$1" -p ActiveState -p SubState -p Result -p ExecMainStatus \
+        -p ActiveEnterTimestamp 2>/dev/null || echo "no such run: $1"
+    else
+      systemctl --user list-units --all --no-legend 'run-*.service' || true
+      ls -1t "$runs" 2>/dev/null | sed 's/\.log$//' | head -20 | sed 's/^/log: /'
+    fi
+    ;;
+  logs)
+    name="${1:-}"; name_ok "$name"
+    if [ "${2:-}" = "-f" ]; then tail -n 200 -F "$runs/$name.log"; else tail -n 200 "$runs/$name.log"; fi
+    ;;
+  stop)
+    name="${1:-}"; name_ok "$name"
+    systemctl --user stop "run-$name"
+    printf '=== %s stopped\n' "$(date -Is)" >>"$runs/$name.log"
+    ;;
+  gpu) nvidia-smi ;;
+  *) usage ;;
+esac

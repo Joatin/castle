@@ -19,10 +19,10 @@
 
 - name: "Create and attach storage volumes for {{ ct.name }}"
   ansible.builtin.shell: |
-    set -o pipefail
+    set -euo pipefail
     changed=0
     if ! incus storage volume show {{ v.pool }} {{ v.name }} >/dev/null 2>&1; then
-      incus storage volume create {{ v.pool }} {{ v.name }}
+      incus storage volume create {{ v.pool }} {{ v.name }}{{ (" size=" ~ v.size) if v.size is defined else "" }}
       changed=1
     fi
     if ! incus config device get {{ ct.name }} {{ v.name }} source >/dev/null 2>&1; then
@@ -38,6 +38,24 @@
     label: "{{ v.pool }}/{{ v.name }} -> {{ v.path }}"
   register: ct_volumes
   changed_when: "'changed=1' in ct_volumes.stdout"
+
+# `gpu: true` passes the host's NVIDIA card in (roles/nvidia_host installs the
+# driver). The nodes are world-usable inside the container (mode 0666) so its
+# non-root user can run CUDA; the container is the boundary, not the node.
+- name: "Pass the GPU into {{ ct.name }}"
+  ansible.builtin.shell: |
+    set -eu
+    if incus config device get {{ ct.name }} gpu type >/dev/null 2>&1; then
+      echo present
+    else
+      incus config device add {{ ct.name }} gpu gpu gputype=physical mode=0666
+      echo added
+    fi
+  args:
+    executable: /bin/bash
+  register: ct_gpu
+  changed_when: "'added' in ct_gpu.stdout"
+  when: ct.gpu | default(false)
 
 - name: "Keep limits in sync for {{ ct.name }}"
   ansible.builtin.shell: |

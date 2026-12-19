@@ -1,0 +1,28 @@
+# The nebula container: model training on knight's GPU for the Nebula project.
+# Coding agents stay on the owner's Mac and reach it over SSH as nebula_user;
+# runs go through nebula-run so they outlive the SSH session.
+nebula_container: nebula
+nebula_user: trainer
+nebula_home: /home/trainer
+nebula_data: /data
+
+nebula_packages:
+  - python3
+  - python3-venv
+  - python3-pip
+  - python3-dev
+  - build-essential
+  - git
+  - git-lfs
+  - tmux
+  - rsync
+  - htop
+  - dbus-user-session
+
+# The NVIDIA user-space libraries, at the host driver's exact version
+# (nvidia_driver_version, roles/nvidia_host). No kernel module here: the host's
+# is used, and a mismatch shows as "Driver/library version mismatch".
+nebula_nvidia_packages:
+  - libcuda1
+  - libnvidia-ml1
+  - nvidia-smi

@@ -1,0 +1,17 @@
+# Managed by Ansible (castle, roles/nvidia_host).
+# CUDA needs /dev/nvidia-uvm, which the kernel creates only when something
+# loads nvidia_uvm. A container cannot load modules, so the host makes the
+# nodes at boot and Incus can pass them through.
+[Unit]
+Description=Create the NVIDIA device nodes CUDA needs
+After=systemd-modules-load.service
+Before=incus.service incus-startup.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/nvidia-modprobe -u -c=0
+ExecStart=/usr/bin/nvidia-modprobe -c=0
+
+[Install]
+WantedBy=multi-user.target

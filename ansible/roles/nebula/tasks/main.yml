@@ -1,0 +1,113 @@
+- name: Add Debian's non-free component in {{ nebula_container }}
+  ansible.builtin.shell: |
+    set -eu
+    f=/etc/apt/sources.list.d/non-free.list
+    want='deb http://deb.debian.org/debian trixie non-free
+    deb http://deb.debian.org/debian trixie-updates non-free
+    deb http://deb.debian.org/debian-security/ trixie-security non-free'
+    want="$(printf '%s\n' "$want" | sed 's/^ *//')"
+    if [ "$(incus exec {{ nebula_container }} -- cat $f 2>/dev/null)" = "$want" ]; then
+      echo same
+    else
+      printf '%s\n' "$want" | incus exec {{ nebula_container }} -- sh -c "cat > $f"
+      echo written
+    fi
+  args:
+    executable: /bin/bash
+  register: nebula_sources
+  changed_when: "'written' in nebula_sources.stdout"
+
+- name: Install the training tools and the NVIDIA libraries {{ nvidia_driver_version }}
+  ansible.builtin.command: >-
+    incus exec {{ nebula_container }} -- sh -c
+    'apt-get update -q &&
+    DEBIAN_FRONTEND=noninteractive apt-get -y -q --no-install-recommends --allow-change-held-packages install
+    {{ nebula_packages | join(" ") }}
+    {{ nebula_nvidia_packages | map("regex_replace", "$", "=" ~ nvidia_driver_version) | join(" ") }} &&
+    apt-mark hold {{ nebula_nvidia_packages | join(" ") }} >/dev/null'
+  register: nebula_apt
+  changed_when: "'0 newly installed' not in nebula_apt.stdout"
+
+- name: Create {{ nebula_user }}, who runs the training
+  ansible.builtin.shell: |
+    set -eu
+    c={{ nebula_container }}
+    if incus exec "$c" -- id {{ nebula_user }} >/dev/null 2>&1; then echo present
+    else incus exec "$c" -- useradd -m -s /bin/bash {{ nebula_user }}; echo created; fi
+  args:
+    executable: /bin/bash
+  register: nebula_useradd
+  changed_when: "'created' in nebula_useradd.stdout"
+
+- name: Let the admin key log in as {{ nebula_user }} (the Mac's coding agents use it)
+  ansible.builtin.shell: |
+    set -eu
+    key='{{ lookup("ansible.builtin.file", admin_ssh_pubkey_file) }}'
+    incus exec {{ nebula_container }} -- su - {{ nebula_user }} -c "mkdir -p ~/.ssh && chmod 700 ~/.ssh &&
+      touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys &&
+      if grep -qxF '$key' ~/.ssh/authorized_keys; then echo present;
+      else echo '$key' >> ~/.ssh/authorized_keys && echo added; fi"
+  args:
+    executable: /bin/bash
+  register: nebula_key
+  changed_when: "'added' in nebula_key.stdout"
+
+- name: Keep {{ nebula_user }}'s systemd running without a login, so runs survive SSH
+  ansible.builtin.shell: |
+    set -eu
+    c={{ nebula_container }}
+    if incus exec "$c" -- test -f /var/lib/systemd/linger/{{ nebula_user }}; then echo present
+    else incus exec "$c" -- loginctl enable-linger {{ nebula_user }}; echo enabled; fi
+  args:
+    executable: /bin/bash
+  register: nebula_linger
+  changed_when: "'enabled' in nebula_linger.stdout"
+
+- name: Give {{ nebula_data }} to {{ nebula_user }}
+  ansible.builtin.shell: |
+    set -eu
+    c={{ nebula_container }}
+    if [ "$(incus exec "$c" -- stat -c %U {{ nebula_data }})" = "{{ nebula_user }}" ]; then echo same
+    else incus exec "$c" -- chown {{ nebula_user }}:{{ nebula_user }} {{ nebula_data }}; echo changed; fi
+  args:
+    executable: /bin/bash
+  register: nebula_chown
+  changed_when: "'changed' in nebula_chown.stdout"
+
+# One shell task compares and pushes: a Jinja `when` on regex_search
+# turns '\1' into a control character and fails.
+- name: Install nebula-run (pushed only when it differs)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    cat > "$tmp"
+    want="$(sha256sum < "$tmp" | cut -d' ' -f1)"
+    have="$(incus exec {{ nebula_container }} -- sh -c 'sha256sum < /usr/local/bin/nebula-run 2>/dev/null' | cut -d' ' -f1 || true)"
+    if [ "$want" != "$have" ]; then
+      incus file push --mode 0755 "$tmp" {{ nebula_container }}/usr/local/bin/nebula-run
+      echo pushed
+    fi
+  args:
+    executable: /bin/bash
+    stdin: "{{ lookup('ansible.builtin.file', 'nebula-run') }}"
+  register: nebula_run_push
+  changed_when: "'pushed' in nebula_run_push.stdout"
+
+- name: CUDA works as {{ nebula_user }}
+  ansible.builtin.command: >-
+    incus exec {{ nebula_container }} -- su - {{ nebula_user }} -c 'nvidia-smi -L'
+  register: nebula_smi
+  changed_when: false
+  check_mode: false
+
+- name: Where to reach it
+  ansible.builtin.command: "incus list {{ nebula_container }} --format csv --columns 4"
+  register: nebula_ip
+  changed_when: false
+
+- name: nebula
+  ansible.builtin.debug:
+    msg:
+      - "{{ nebula_smi.stdout }}"
+      - "ssh {{ nebula_user }}@{{ nebula_ip.stdout.split(' ')[0] }}  (reserve this address in UniFi)"
