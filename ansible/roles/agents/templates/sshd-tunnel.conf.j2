@@ -1,0 +1,10 @@
+# castle roles/agents: the build Mac's tunnel. {{ mac_bridge_tunnel_user }} runs nothing and
+# may only publish {{ mac_bridge_port }} on this container's loopback (authorized_keys);
+# a dead tunnel is dropped within 45 s, so the Mac's next try gets the port back.
+Match User {{ mac_bridge_tunnel_user }}
+  AllowTcpForwarding remote
+  GatewayPorts no
+  PermitTTY no
+  X11Forwarding no
+  ClientAliveInterval 15
+  ClientAliveCountMax 3

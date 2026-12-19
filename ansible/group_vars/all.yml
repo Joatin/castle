@@ -53,3 +53,14 @@ container_base_packages:
   - jq
   - openssh-server
   - kitty-terminfo
+
+# The iOS bridge (roles/mac_builder and roles/agents): knight's agents run iOS
+# builds, the simulator and the phone on a build Mac. The rack may not open
+# connections to the home network, so the Mac opens a tunnel to the agents
+# container and publishes its sshd on that container's loopback.
+# Both keypairs live on the controller (this Mac), never in the repository.
+mac_bridge_key_dir: ~/.config/castle/mac-bridge
+mac_bridge_tunnel_host: 192.168.10.80   # the agents container: reserve it in UniFi
+mac_bridge_tunnel_user: tunnel
+mac_bridge_port: 2222                   # on the agents container's 127.0.0.1
+mac_bridge_user: agent                  # the macOS user the agents work as

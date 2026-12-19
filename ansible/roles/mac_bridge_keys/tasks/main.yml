@@ -1,0 +1,25 @@
+# The bridge's two keypairs, made once on the controller so that either side
+# can be set up first:
+#   tunnel  the build Mac's agent user -> the agents container's tunnel user
+#           (may only publish one port, runs nothing)
+#   knight  the agents container's agent user -> the build Mac's agent user
+#           (forced to flowion-mac-bridge, only through the tunnel)
+- name: Create the bridge's key directory on the controller
+  ansible.builtin.file:
+    path: "{{ mac_bridge_key_dir | expanduser }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Create the bridge's keypairs on the controller
+  ansible.builtin.command: >-
+    ssh-keygen -q -t ed25519 -N '' -C 'castle mac-bridge {{ item }}'
+    -f {{ (mac_bridge_key_dir | expanduser) ~ '/' ~ item }}
+  args:
+    creates: "{{ (mac_bridge_key_dir | expanduser) ~ '/' ~ item }}"
+  loop: [tunnel, knight]
+  delegate_to: localhost
+  become: false
+  run_once: true

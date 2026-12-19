@@ -144,6 +144,9 @@
       register: agents_clone
       changed_when: "'cloned' in agents_clone.stdout"
 
+- name: The iOS bridge to the build Mac (roles/mac_builder)
+  ansible.builtin.include_tasks: mac_bridge.yml
+
 - name: Render the Remote Control service
   ansible.builtin.template:
     src: claude-remote-control.service.j2

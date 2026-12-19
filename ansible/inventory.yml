@@ -9,3 +9,10 @@ all:
           # The user you created during the Debian install.
           ansible_user: joatin
           ansible_become: true
+    # Build Macs for knight's agents (mac.yml, roles/mac_builder). The MacBook
+    # runs Ansible itself, so it is local; the Mac mini will be an SSH host here.
+    mac_builders:
+      hosts:
+        macbook:
+          ansible_connection: local
+          ansible_become: true

@@ -1,0 +1,226 @@
+#!/bin/bash
+# flowion-mac-bridge (castle roles/mac_builder): the one command knight's agents
+# can run on this Mac. sshd runs it for the knight key in the agent user's
+# authorized_keys (`command=`), with the agent's request in SSH_ORIGINAL_COMMAND.
+#
+# The fence is the macOS user `{{ mac_bridge_user }}` (standard, not an admin; the
+# owner's home is 700), not this list: a build runs the pushed commit's own code
+# anyway. The list keeps work in known places, one queue, and a log line a call.
+#
+# Verbs (the `mac` command on knight wraps them; it pushes the commit first):
+#   git-receive-pack | git-upload-pack     commits in and out of the store
+#   ping | status                          is the Mac there; what each slot does
+#   bazel SHA ARGS...                      bazelisk ARGS in a slot checked out at SHA
+#   phone APP SHA                          build APP's device bundle, install and launch it
+#   sim APP SHA                            build APP's simulator bundle, run it on a simulator
+#   screenshot [DEVICE]                    PNG of a booted simulator on stdout
+#   simctl ARGS...                         xcrun simctl ARGS
+#   get SHA PATH                           a file from the slot at SHA (logs, outputs) on stdout
+# bash 3.2 on purpose: it is the one macOS ships.
+
+set -euo pipefail
+export PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export GIT_LFS_SKIP_SMUDGE=1
+# The bridge is the agents' queue. tools/bazel's machine-wide slots stay the owner's.
+export FLOWION_BAZEL_SLOTS=0
+
+SLOTS={{ mac_builder_slots }}
+{% raw %}
+STORE="$HOME/flowion.git"
+WS="$HOME/ws"
+LOG="$HOME/Library/Logs/mac-bridge.log"
+mkdir -p "$WS" "$(dirname "$LOG")"
+
+log() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${BRIDGE_SLOT:+slot $BRIDGE_SLOT}" "$*" >>"$LOG"; }
+say() { printf 'mac: %s\n' "$*" >&2; }
+die() { say "$*"; exit 2; }
+
+ARGS=()
+while IFS= read -r -d '' a; do ARGS+=("$a"); done < <(
+  /usr/bin/python3 -c 'import shlex, sys
+for a in shlex.split(sys.argv[1]): sys.stdout.write(a + "\0")' "${SSH_ORIGINAL_COMMAND:-help}"
+)
+verb="${ARGS[0]:-help}"
+rest=("${ARGS[@]:1}")
+
+lock_of() { echo "$WS/.slot-$1.lock"; }
+busy() { lockf -k -s -t 0 "$(lock_of "$1")" true 2>/dev/null && return 1 || return 0; }
+
+status() {
+  local n
+  for n in $(seq 1 "$SLOTS"); do
+    if busy "$n"; then
+      printf 'slot %s: busy, %s\n' "$n" "$(cat "$WS/.slot-$n.who" 2>/dev/null || echo '?')"
+    else
+      printf 'slot %s: free%s\n' "$n" "$([ -d "$WS/$n" ] && echo ", at $(git -C "$WS/$n" rev-parse --short HEAD 2>/dev/null)")"
+    fi
+  done
+  printf 'disk: %s free\n' "$(df -h "$HOME" | awk 'NR == 2 { print $4 }')"
+}
+
+# Run this script again holding the first free slot, waiting for one if all are busy.
+in_a_slot() {
+  local n rc said=""
+  while :; do
+    for n in $(seq 1 "$SLOTS"); do
+      rc=0
+      BRIDGE_SLOT=$n lockf -k -s -t 0 "$(lock_of "$n")" "$0" || rc=$?
+      [ "$rc" -ne 75 ] && exit "$rc"   # 75 is lockf's "held by someone else"
+    done
+    if [ -z "$said" ]; then say "every slot is busy, waiting:"; status >&2; said=1; fi
+    sleep 10
+  done
+}
+
+# Check the slot's worktree out at a commit that was pushed into the store.
+checkout() {
+  local sha
+  sha="$(git -C "$STORE" rev-parse -q --verify "$1^{commit}")" ||
+    die "commit $1 is not on the Mac: push it first (the mac command does)"
+  local dir="$WS/$BRIDGE_SLOT"
+  if [ ! -e "$dir/.git" ]; then
+    git -C "$STORE" worktree prune
+    git -C "$STORE" worktree add -q --detach "$dir" "$sha"
+  else
+    git -C "$dir" checkout -q -f --detach "$sha"
+    git -C "$dir" clean -q -ffd
+  fi
+  printf '%s  %s  %s\n' "$(date '+%H:%M:%S')" "$(git -C "$dir" rev-parse --short HEAD)" "${SSH_ORIGINAL_COMMAND}" >"$WS/.slot-$BRIDGE_SLOT.who"
+  say "slot $BRIDGE_SLOT at $(git -C "$dir" rev-parse --short HEAD)"
+  cd "$dir"
+}
+
+# The .app inside the .ipa an ios_application target builds; prints its path.
+app_of() {  # app_of TARGET FLAGS...
+  local target="$1"; shift
+  bazelisk build "$target" "$@" >&2
+  local ipa
+  ipa="$(bazelisk cquery --output=files "$target" "$@" 2>/dev/null | grep '\.ipa$' | head -1)"
+  [ -n "$ipa" ] || die "no .ipa from $target"
+  local out
+  out="$(mktemp -d "${TMPDIR:-/tmp}/bridge-app.XXXXXX")"
+  unzip -q "$ipa" -d "$out"
+  ls -d "$out"/Payload/*.app | head -1
+}
+
+bundle_id() { /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$1/Info.plist"; }
+
+app_target() {
+  case "$1" in
+    flowion | installer) ;;
+    *) die "the app is flowion or installer, not '$1'" ;;
+  esac
+}
+
+# The phone: the first paired physical iPhone devicectl sees, unless MAC_PHONE names one.
+phone_id() {
+  local json
+  json="$(mktemp)"
+  xcrun devicectl list devices --quiet --json-output "$json" >/dev/null
+  /usr/bin/python3 - "$json" "${MAC_PHONE:-}" <<'PY'
+import json, sys
+want = sys.argv[2]
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    hw, conn = d.get("hardwareProperties", {}), d.get("connectionProperties", {})
+    if hw.get("reality") != "physical" or conn.get("pairingState") != "paired":
+        continue
+    if want and want not in (d.get("identifier"), hw.get("udid"), d.get("deviceProperties", {}).get("name")):
+        continue
+    print(d["identifier"]); break
+PY
+}
+
+booted_sim() {
+  local id
+  id="$(xcrun simctl list devices booted -j | /usr/bin/python3 -c 'import json, sys
+for rt, ds in json.load(sys.stdin)["devices"].items():
+    for d in ds:
+        if d["state"] == "Booted" and "iPhone" in d["name"]: print(d["udid"]); raise SystemExit')"
+  if [ -z "$id" ]; then
+    id="$(xcrun simctl list devices available -j | /usr/bin/python3 -c 'import json, sys
+best = None
+for rt, ds in json.load(sys.stdin)["devices"].items():
+    if "iOS" not in rt: continue
+    for d in ds:
+        if d["name"].startswith("iPhone") and d["isAvailable"]: best = d["udid"]
+print(best or "")')"
+    [ -n "$id" ] || die "no iPhone simulator is installed"
+    xcrun simctl boot "$id" >&2 || true
+    xcrun simctl bootstatus "$id" -b >&2
+  fi
+  echo "$id"
+}
+
+log "$verb ${rest[*]:-}"
+trap 'log "exit $? after $verb"' EXIT
+
+case "$verb" in
+  git-receive-pack | git-upload-pack)
+    [ -d "$STORE" ] || git init -q --bare "$STORE"
+    exec "$verb" "$STORE"
+    ;;
+  ping)
+    echo "mac: $(scutil --get ComputerName 2>/dev/null || hostname -s), macOS $(sw_vers -productVersion), $(xcodebuild -version | head -1), $(df -h "$HOME" | awk 'NR == 2 { print $4 }') free, $SLOTS slots"
+    ;;
+  status)
+    status
+    ;;
+  simctl)
+    exec xcrun simctl ${rest[@]+"${rest[@]}"}
+    ;;
+  screenshot)
+    shot="$(mktemp "${TMPDIR:-/tmp}/bridge-shot.XXXXXX").png"
+    xcrun simctl io "${rest[0]:-booted}" screenshot --type=png "$shot" >/dev/null 2>&1
+    cat "$shot"; rm -f "$shot"
+    ;;
+  get)
+    [ "${#rest[@]}" -eq 2 ] || die "get SHA PATH"
+    for n in $(seq 1 "$SLOTS"); do
+      dir="$WS/$n"
+      [ -e "$dir/.git" ] || continue
+      case "$(git -C "$dir" rev-parse HEAD)" in "${rest[0]}"*) ;; *) continue ;; esac
+      file="$(cd "$dir" && /usr/bin/python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "${rest[1]}")"
+      case "$file" in
+        "$HOME"/* | /private/var/tmp/_bazel_"$USER"/*) exec cat "$file" ;;
+        *) die "$file is outside the agent's workspace" ;;
+      esac
+    done
+    die "no slot is at ${rest[0]}; the next job there replaced it"
+    ;;
+  bazel | phone | sim)
+    if [ -z "${BRIDGE_SLOT:-}" ]; then in_a_slot; fi
+    case "$verb" in
+      bazel)
+        [ "${#rest[@]}" -ge 2 ] || die "bazel SHA COMMAND ARGS..."
+        checkout "${rest[0]}"
+        exec bazelisk "${rest[@]:1}"
+        ;;
+      phone)
+        [ "${#rest[@]}" -eq 2 ] || die "phone flowion|installer SHA"
+        app_target "${rest[0]}"; checkout "${rest[1]}"
+        device="$(phone_id)"
+        [ -n "$device" ] || die "no paired iPhone is connected (xcrun devicectl list devices)"
+        app="$(app_of "//clients/${rest[0]}/ios:device_app" --ios_multi_cpus=arm64)"
+        id="$(bundle_id "$app")"
+        xcrun devicectl device install app --device "$device" "$app" >&2
+        xcrun devicectl device process launch --device "$device" "$id" >&2
+        say "on the phone: ${rest[0]} ($id) at $(git rev-parse --short HEAD)"
+        ;;
+      sim)
+        [ "${#rest[@]}" -eq 2 ] || die "sim flowion|installer SHA"
+        app_target "${rest[0]}"; checkout "${rest[1]}"
+        app="$(app_of "//clients/${rest[0]}/ios:app")"
+        id="$(bundle_id "$app")"
+        sim="$(booted_sim)"
+        xcrun simctl install "$sim" "$app" >&2
+        xcrun simctl launch "$sim" "$id" >&2
+        say "running on simulator $sim: ${rest[0]} ($id) at $(git rev-parse --short HEAD)"
+        ;;
+    esac
+    ;;
+  *)
+    sed -n '/^# Verbs/,/^# bash 3.2/p' "$0" | sed 's/^# \{0,1\}//' >&2
+    exit 2
+    ;;
+esac
+{% endraw %}

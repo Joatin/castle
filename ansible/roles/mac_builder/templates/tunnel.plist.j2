@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- castle roles/mac_builder: this Mac's sshd, published on the agents container's
+     loopback, so knight's agents reach the bridge without the rack opening a
+     connection to the home network. launchd restarts it when it drops. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.castle.mac-bridge-tunnel</string>
+  <key>UserName</key><string>{{ mac_bridge_user }}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string>
+    <string>-N</string>
+    <string>-i</string><string>{{ mac_builder_home }}/.ssh/castle_tunnel</string>
+    <string>-o</string><string>BatchMode=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ServerAliveInterval=15</string>
+    <string>-o</string><string>ServerAliveCountMax=3</string>
+    <string>-o</string><string>StrictHostKeyChecking=accept-new</string>
+    <string>-o</string><string>UserKnownHostsFile={{ mac_builder_home }}/.ssh/known_hosts</string>
+    <string>-R</string><string>127.0.0.1:{{ mac_bridge_port }}:127.0.0.1:22</string>
+    <string>{{ mac_bridge_tunnel_user }}@{{ mac_bridge_tunnel_host }}</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>15</integer>
+  <key>StandardErrorPath</key><string>{{ mac_builder_home }}/Library/Logs/mac-bridge-tunnel.log</string>
+</dict>
+</plist>

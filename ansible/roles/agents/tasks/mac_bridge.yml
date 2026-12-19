@@ -1,0 +1,88 @@
+# The agents' end of the iOS bridge (roles/mac_builder is the Mac's): the
+# tunnel user the build Mac connects as, the key the agents use back through
+# it, and the `mac` command.
+
+- name: The bridge's keypairs
+  ansible.builtin.include_role:
+    name: mac_bridge_keys
+
+- name: Render the bridge's files
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ agents_host_dir }}/{{ item.name }}"
+    mode: "0600"
+  loop:
+    - { src: mac.j2, name: mac }
+    - { src: sshd-tunnel.conf.j2, name: sshd-tunnel.conf }
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: The tunnel user's authorized key, and the agents' key to the Mac
+  ansible.builtin.copy:
+    dest: "{{ agents_host_dir }}/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0600"
+  loop:
+    - name: tunnel_authorized_keys
+      content: >
+        restrict,port-forwarding,permitlisten="127.0.0.1:{{ mac_bridge_port }}",command="/bin/false"
+        {{ lookup('ansible.builtin.file', (mac_bridge_key_dir | expanduser) ~ '/tunnel.pub') }}
+    - name: castle_mac
+      content: "{{ lookup('ansible.builtin.file', (mac_bridge_key_dir | expanduser) ~ '/knight') }}\n"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Create the tunnel user, who runs nothing
+  ansible.builtin.shell: |
+    set -eu
+    if incus exec {{ agents_container }} -- id {{ mac_bridge_tunnel_user }} >/dev/null 2>&1; then
+      echo present
+    else
+      incus exec {{ agents_container }} -- useradd -m -s /usr/sbin/nologin {{ mac_bridge_tunnel_user }}
+      echo created
+    fi
+  register: agents_tunnel_user
+  changed_when: "'created' in agents_tunnel_user.stdout"
+
+- name: Copy the bridge's files into the container when they differ
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0 sshd=0
+    push() {  # push <host file> <container path> <owner> <mode>
+      want="$(sha256sum "$1" | cut -d' ' -f1)"
+      have="$(incus exec {{ agents_container }} -- sh -c "sha256sum '$2' 2>/dev/null | cut -d' ' -f1" || true)"
+      if [ "$want" != "$have" ]; then
+        incus exec {{ agents_container }} -- install -d -m 0700 -o "$3" -g "$3" "$(dirname "$2")"
+        incus file push --mode "$4" "$1" "{{ agents_container }}$2"
+        incus exec {{ agents_container }} -- chown "$3:$3" "$2"
+        changed=1
+        return 0
+      fi
+      return 1
+    }
+    d={{ agents_host_dir }}
+    push $d/mac                    /usr/local/bin/mac                                     root 0755 || true
+    push $d/castle_mac             {{ agents_home }}/.ssh/castle_mac                      {{ agents_user }} 0600 || true
+    push $d/tunnel_authorized_keys /home/{{ mac_bridge_tunnel_user }}/.ssh/authorized_keys {{ mac_bridge_tunnel_user }} 0600 || true
+    push $d/sshd-tunnel.conf       /etc/ssh/sshd_config.d/castle-tunnel.conf              root 0644 && sshd=1 || true
+    if [ "$sshd" = 1 ]; then
+      incus exec {{ agents_container }} -- sshd -t
+      incus exec {{ agents_container }} -- systemctl reload ssh
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_bridge_push
+  changed_when: "'changed=1' in agents_bridge_push.stdout"
+
+- name: Is the build Mac's tunnel up?
+  ansible.builtin.command: >-
+    incus exec {{ agents_container }} --user 0 -- su - {{ agents_user }} -c 'mac ping'
+  register: agents_mac_ping
+  changed_when: false
+  failed_when: false
+
+- name: Build Mac
+  ansible.builtin.debug:
+    msg: "{{ agents_mac_ping.stdout if agents_mac_ping.rc == 0 else 'not reachable yet: run mac.yml -K on the Mac (' ~ (agents_mac_ping.stderr | trim) ~ ')' }}"

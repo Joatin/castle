@@ -1,0 +1,6 @@
+# castle roles/mac_builder. Remote Login exists for one reason: the bridge
+# tunnel. Only {{ mac_bridge_user }}, only with a key, and that key only from the
+# tunnel's loopback end and only into flowion-mac-bridge (authorized_keys).
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AllowUsers {{ mac_bridge_user }}

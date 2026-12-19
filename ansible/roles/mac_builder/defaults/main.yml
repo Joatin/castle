@@ -1,0 +1,11 @@
+# The build Mac for knight's agents: iOS builds, the simulator and the phone.
+# This Mac (the MacBook) now, the Mac mini later: an inventory line in
+# `mac_builders`. Run with `ansible-playbook mac.yml -K` and the Mac's password.
+
+# The owner, whose home the agent user must not read.
+mac_builder_owner: "{{ lookup('ansible.builtin.env', 'USER') }}"
+mac_builder_home: "/Users/{{ mac_bridge_user }}"
+# Builds at once, each in its own worktree and Bazel output base. Disk is the
+# limit (an iOS output base is tens of GB); a 3-hour accessibility audit holds
+# one slot, so two keep the queue moving.
+mac_builder_slots: 2

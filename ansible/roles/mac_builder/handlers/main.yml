@@ -1,0 +1,4 @@
+- name: Restart the bridge tunnel
+  ansible.builtin.shell: |
+    launchctl bootout system/io.castle.mac-bridge-tunnel 2>/dev/null || true
+    launchctl bootstrap system /Library/LaunchDaemons/io.castle.mac-bridge-tunnel.plist

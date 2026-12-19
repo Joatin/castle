@@ -1,0 +1,6 @@
+# The build Macs, apart from site.yml because sudo asks for each Mac's own
+# password: run `ansible-playbook mac.yml -K` on the Mac itself.
+- name: A build Mac for knight's agents (iOS builds, the simulator, the phone)
+  hosts: mac_builders
+  roles:
+    - mac_builder

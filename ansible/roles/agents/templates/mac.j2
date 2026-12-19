@@ -1,0 +1,80 @@
+#!/bin/bash
+# mac (castle roles/agents): iOS work on the build Mac, from a git worktree here.
+#
+#   mac ping | status                  is the Mac there; what its slots are doing
+#   mac bazel ARGS...                  bazelisk ARGS on the Mac, at this worktree's HEAD
+#   mac phone [flowion|installer]      build the device app at HEAD; install and launch it on the owner's iPhone
+#   mac sim [flowion|installer]        build the simulator app at HEAD; run it on a simulator
+#   mac screenshot FILE.png [DEVICE]   a PNG of the booted simulator
+#   mac simctl ARGS...                 xcrun simctl ARGS (boot, openurl, ui appearance, ...)
+#   mac get PATH [FILE]                a file from the Mac's slot at HEAD (bazel-testlogs/..., bazel-bin/...)
+#
+# Every command that builds pushes HEAD to the Mac first, so commit before you
+# call it: the Mac builds the commit, never your uncommitted files. The Mac
+# reaches this container through a tunnel it opens itself (port {{ mac_bridge_port }}
+# here); when it is down, `mac ping` says so.
+
+set -euo pipefail
+
+port={{ mac_bridge_port }}
+key="$HOME/.ssh/castle_mac"
+opts=(-p "$port" -i "$key" -o BatchMode=yes -o ConnectTimeout=10
+  -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts_mac")
+
+usage() { sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+bridge() {  # bridge VERB ARGS...: one call, quoted for the Mac's shlex
+  local cmd
+  cmd="$(python3 -c 'import shlex, sys; print(shlex.join(sys.argv[1:]))' "$@")"
+  ssh "${opts[@]}" {{ mac_bridge_user }}@127.0.0.1 "$cmd" || {
+    rc=$?
+    if [ "$rc" = 255 ]; then
+      echo "mac: cannot reach the build Mac on 127.0.0.1:$port (is it on, and its tunnel up?)" >&2
+    fi
+    return "$rc"
+  }
+}
+
+head_sha() {
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "mac: run this inside a git worktree" >&2; exit 2; }
+  if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "mac: uncommitted changes are not sent; the Mac builds HEAD ($(git rev-parse --short HEAD))" >&2
+  fi
+  git rev-parse HEAD
+}
+
+push() {  # push HEAD to the Mac's store under this worktree's name; no hooks, no LFS upload
+  local sha="$1" name
+  name="$(basename "$(git rev-parse --show-toplevel)")"
+  GIT_SSH_COMMAND="ssh ${opts[*]}" GIT_LFS_SKIP_PUSH=1 \
+    git push -q --no-verify --force "ssh://{{ mac_bridge_user }}@127.0.0.1:$port/flowion" "$sha:refs/knight/$name"
+}
+
+[ $# -ge 1 ] || usage
+verb="$1"; shift
+case "$verb" in
+  ping | status) bridge "$verb" ;;
+  simctl) bridge simctl "$@" ;;
+  screenshot)
+    [ $# -ge 1 ] || usage
+    out="$1"; shift
+    bridge screenshot "$@" >"$out"
+    [ -s "$out" ] && echo "mac: $out" >&2
+    ;;
+  bazel)
+    sha="$(head_sha)"; push "$sha"
+    bridge bazel "$sha" "$@"
+    ;;
+  phone | sim)
+    app="${1:-flowion}"
+    sha="$(head_sha)"; push "$sha"
+    bridge "$verb" "$app" "$sha"
+    ;;
+  get)
+    [ $# -ge 1 ] || usage
+    sha="$(git rev-parse HEAD)"
+    if [ $# -ge 2 ]; then bridge get "$sha" "$1" >"$2"; else bridge get "$sha" "$1"; fi
+    ;;
+  -h | --help | help) usage ;;
+  *) echo "mac: unknown command '$verb'" >&2; usage ;;
+esac
