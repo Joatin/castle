@@ -1,0 +1,28 @@
+# A GitHub Actions runner in the gha-flowion container, registered on one
+# repository with one label. Nothing targets it yet (2026-12-19): Flowion's CI
+# runs on ARC pods on GKE (ADR-0219), which replaced a home PC that went down.
+# A workflow opts in with `runs-on: knight`.
+gha_runner_container: gha-flowion
+gha_runner_user: runner
+gha_runner_home: /home/runner
+gha_runner_dir: /home/runner/actions-runner
+gha_runner_host_dir: /var/lib/castle/gha-runner
+
+gha_runner_repo: flowionab/flowion
+gha_runner_name: knight
+# Only this label: no self-hosted/Linux/X64 defaults, so a workflow reaches
+# this runner only by asking for it by name.
+gha_runner_labels: [knight]
+
+# The version installed at registration. After that the runner updates itself,
+# so this is not kept in step. sha256 of actions-runner-linux-x64-2.339.1.tar.gz
+# from the release's asset digest on GitHub (published 2026-12-16), read
+# 2026-12-19.
+gha_runner_version: "2.339.1"
+gha_runner_sha256: 54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
+
+gha_runner_packages:
+  - git
+  - git-lfs
+  - curl
+  - ca-certificates

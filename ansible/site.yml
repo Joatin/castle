@@ -22,3 +22,8 @@
   hosts: incus_hosts
   roles:
     - agents
+
+- name: GitHub Actions runner in the gha-flowion container
+  hosts: incus_hosts
+  roles:
+    - gha_runner

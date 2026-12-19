@@ -1,0 +1,112 @@
+# Registers the runner once and leaves it running. The registration token is
+# minted on the controller with the operator's own `gh` (repository admin),
+# only when the runner is not registered yet, and handed to config.sh on stdin:
+# it is single-use, expires in an hour, and is never written down.
+
+- name: Install the runner's packages
+  ansible.builtin.command: >-
+    incus exec {{ gha_runner_container }} -- sh -c
+    'DEBIAN_FRONTEND=noninteractive apt-get -y -q install {{ gha_runner_packages | join(" ") }}'
+  register: gha_runner_apt
+  changed_when: "'0 newly installed' not in gha_runner_apt.stdout"
+
+- name: Create the runner user
+  ansible.builtin.shell: |
+    set -eu
+    if incus exec {{ gha_runner_container }} -- id {{ gha_runner_user }} >/dev/null 2>&1; then
+      echo present
+    else
+      incus exec {{ gha_runner_container }} -- useradd -m -s /bin/bash {{ gha_runner_user }}
+      echo created
+    fi
+  register: gha_runner_useradd
+  changed_when: "'created' in gha_runner_useradd.stdout"
+
+- name: Is the runner registered?
+  ansible.builtin.command: >-
+    incus exec {{ gha_runner_container }} -- test -s {{ gha_runner_dir }}/.runner
+  register: gha_runner_registered
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Register the runner
+  when: gha_runner_registered.rc != 0
+  block:
+    - name: Create the host directory for the runner's files
+      ansible.builtin.file:
+        path: "{{ gha_runner_host_dir }}"
+        state: directory
+        mode: "0700"
+
+    - name: Download the runner {{ gha_runner_version }}
+      ansible.builtin.get_url:
+        url: "https://github.com/actions/runner/releases/download/v{{ gha_runner_version }}/actions-runner-linux-x64-{{ gha_runner_version }}.tar.gz"
+        dest: "{{ gha_runner_host_dir }}/actions-runner.tar.gz"
+        checksum: "sha256:{{ gha_runner_sha256 }}"
+        mode: "0644"
+
+    - name: Unpack the runner and install its system dependencies
+      ansible.builtin.shell: |
+        set -euo pipefail
+        c={{ gha_runner_container }}
+        incus file push --mode 0644 {{ gha_runner_host_dir }}/actions-runner.tar.gz "$c/tmp/actions-runner.tar.gz"
+        incus exec "$c" -- install -d -o {{ gha_runner_user }} -g {{ gha_runner_user }} {{ gha_runner_dir }}
+        incus exec "$c" -- su - {{ gha_runner_user }} -c 'tar -xzf /tmp/actions-runner.tar.gz -C {{ gha_runner_dir }}'
+        incus exec "$c" -- rm -f /tmp/actions-runner.tar.gz
+        incus exec "$c" -- sh -c 'cd {{ gha_runner_dir }} && ./bin/installdependencies.sh >/dev/null'
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Mint a registration token with the operator's gh
+      ansible.builtin.command: >-
+        gh api -X POST repos/{{ gha_runner_repo }}/actions/runners/registration-token --jq .token
+      delegate_to: localhost
+      become: false
+      vars:
+        ansible_become: false
+      register: gha_runner_token
+      changed_when: false
+      no_log: true
+
+    # Every line of the folded command at the SAME indent: a deeper line keeps
+    # its newline, and config.sh then saw only --unattended (2026-12-19).
+    - name: Register with GitHub as {{ gha_runner_name }} (labels {{ gha_runner_labels | join(',') }})
+      ansible.builtin.command:
+        cmd: >-
+          incus exec {{ gha_runner_container }} -- su - {{ gha_runner_user }} -c
+          'read -r token && cd {{ gha_runner_dir }} &&
+          ACTIONS_RUNNER_INPUT_TOKEN="$token" ./config.sh --unattended
+          --url https://github.com/{{ gha_runner_repo }}
+          --name {{ gha_runner_name }}
+          --labels {{ gha_runner_labels | join(",") }} --no-default-labels
+          --work _work --replace'
+        stdin: "{{ gha_runner_token.stdout }}"
+      no_log: true
+      changed_when: true
+
+- name: Run the runner as a service
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ gha_runner_container }}
+    changed=0
+    if ! incus exec "$c" -- test -f {{ gha_runner_dir }}/.service; then
+      incus exec "$c" -- sh -c 'cd {{ gha_runner_dir }} && ./svc.sh install {{ gha_runner_user }} >/dev/null'
+      changed=1
+    fi
+    unit="$(incus exec "$c" -- cat {{ gha_runner_dir }}/.service)"
+    incus exec "$c" -- systemctl is-enabled --quiet "$unit" || { incus exec "$c" -- systemctl enable "$unit"; changed=1; }
+    incus exec "$c" -- systemctl is-active --quiet "$unit" || { incus exec "$c" -- systemctl start "$unit"; changed=1; }
+    echo "unit=$unit changed=$changed"
+  args:
+    executable: /bin/bash
+  register: gha_runner_service
+  changed_when: "'changed=1' in gha_runner_service.stdout"
+
+- name: Where the runner is
+  ansible.builtin.debug:
+    msg: >-
+      Runner {{ gha_runner_name }} on {{ gha_runner_repo }}, label
+      {{ gha_runner_labels | join(',') }}: a job reaches it with
+      `runs-on: {{ gha_runner_labels | first }}`.
