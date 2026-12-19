@@ -6,6 +6,8 @@
     path: "{{ mac_builder_signing_p12 | expanduser }}"
   register: mac_p12
   become: false
+  vars:
+    ansible_become: false  # the inventory's ansible_become: true outranks the become keyword
 
 - name: No identity to import (fine once agent's keychain has it)
   ansible.builtin.debug:
@@ -112,6 +114,8 @@
   args:
     executable: /bin/bash
   become: false
+  vars:
+    ansible_become: false  # the inventory's ansible_become: true outranks the become keyword
   register: mac_profiles
   changed_when: false
   failed_when: mac_profiles.rc != 0 or (mac_profiles.stdout_lines | length) == 0

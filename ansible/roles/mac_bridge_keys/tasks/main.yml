@@ -11,6 +11,8 @@
     mode: "0700"
   delegate_to: localhost
   become: false
+  vars:
+    ansible_become: false  # the inventory's ansible_become: true outranks the become keyword
   run_once: true
 
 - name: Create the bridge's keypairs on the controller
@@ -22,4 +24,6 @@
   loop: [tunnel, knight]
   delegate_to: localhost
   become: false
+  vars:
+    ansible_become: false  # the inventory's ansible_become: true outranks the become keyword
   run_once: true
