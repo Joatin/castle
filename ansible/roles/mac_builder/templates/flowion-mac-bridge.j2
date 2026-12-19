@@ -104,6 +104,9 @@ unlock_signing() {
   [ -e "$kc" ] && [ -s "$pass" ] || return 0
   security unlock-keychain -p "$(cat "$pass")" "$kc"
   security list-keychains -d user -s "$kc"
+  # `security cms` (rules_apple reads every profile with it) puts certificates in
+  # the default keychain and fails outright without one; agent has no login keychain.
+  security default-keychain -d user -s "$kc"
 }
 
 # A slot's execution root. Flowion builds with --symlink_prefix=/ (no bazel-out

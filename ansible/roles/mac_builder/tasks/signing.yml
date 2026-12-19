@@ -71,6 +71,7 @@
         security set-keychain-settings "$kc"
         security unlock-keychain -p "$pass" "$kc"
         security list-keychains -d user -s "$kc"
+        security default-keychain -d user -s "$kc"   # security cms needs one
         if ! grep -q 06EC06599F4ED0027CC58956B4D3AC1255114F35 <<<"$(security find-certificate -a -Z "$kc")"; then
           security import "$dir/wwdr-g3.pem" -k "$kc" >/dev/null
         fi
