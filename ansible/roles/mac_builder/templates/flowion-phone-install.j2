@@ -24,13 +24,15 @@ OWNER={{ mac_builder_owner }}
 {% raw %}
 say() { printf 'flowion-phone-install: %s\n' "$*" >&2; logger -t flowion-phone-install "$*" || true; }
 die() { say "refused: $*"; exit 2; }
+# devicectl warns when it sees sudo's variables; as the owner it needs none of them.
+CLEAN="/usr/bin/env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND -u SUDO_HOME"
 
 owner_devices() {  # the owner's devicectl list, JSON, into $1
   [ "$(id -u)" -eq 0 ] || die "run through sudo"
   local uid
   uid="$(id -u "$OWNER")"
   chown "$OWNER" "$(dirname "$1")"
-  launchctl asuser "$uid" sudo -u "$OWNER" -H xcrun devicectl list devices --quiet --json-output "$1" >/dev/null
+  launchctl asuser "$uid" sudo -u "$OWNER" -H $CLEAN xcrun devicectl list devices --quiet --json-output "$1" >/dev/null
 }
 
 if [ "${1:-}" = --devices ]; then
@@ -100,7 +102,7 @@ fi
 [ "$(id -u)" -eq 0 ] || die "run through sudo"
 uid="$(id -u "$OWNER")"
 chown -R "$OWNER" "$work"
-as_owner() { launchctl asuser "$uid" sudo -u "$OWNER" -H "$@"; }
+as_owner() { launchctl asuser "$uid" sudo -u "$OWNER" -H $CLEAN "$@"; }
 
 json="$work/devices.json"
 owner_devices "$json"

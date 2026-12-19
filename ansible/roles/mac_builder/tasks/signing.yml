@@ -94,29 +94,48 @@
       register: mac_import
       changed_when: "'imported' in mac_import.stdout"
 
-- name: The development profiles that name the identity
+# Picked as the owner (as root, `security cms` decoded none of them and the
+# step copied nothing); root only copies what this names.
+- name: The owner's development profiles for the team (path and UUID)
   ansible.builtin.shell: |
     set -euo pipefail
-    dest="{{ mac_builder_home }}/Library/Developer/Xcode/UserData/Provisioning Profiles"
-    install -d -o {{ mac_bridge_user }} -g staff -m 0755 "{{ mac_builder_home }}/Library/Developer" \
-      "{{ mac_builder_home }}/Library/Developer/Xcode" "{{ mac_builder_home }}/Library/Developer/Xcode/UserData" "$dest"
-    changed=0
-    for f in "/Users/{{ mac_builder_owner }}/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
-             "/Users/{{ mac_builder_owner }}/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
+    for f in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
+             "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
       [ -e "$f" ] || continue
       p="$(security cms -D -i "$f" 2>/dev/null)" || continue
       name="$(plutil -extract Name raw -o - - <<<"$p")"
       team="$(plutil -extract TeamIdentifier.0 raw -o - - <<<"$p")"
       case "$name" in "{{ mac_builder_profile_prefix }}"*) ;; *) continue ;; esac
       [ "$team" = "{{ mac_builder_team }}" ] || continue
-      out="$dest/$(plutil -extract UUID raw -o - - <<<"$p").mobileprovision"
-      if ! cmp -s "$f" "$out"; then
-        install -o {{ mac_bridge_user }} -g staff -m 0644 "$f" "$out"
-        changed=1
-      fi
+      printf '%s\t%s\n' "$f" "$(plutil -extract UUID raw -o - - <<<"$p")"
     done
-    echo "changed=$changed"
   args:
     executable: /bin/bash
+  become: false
   register: mac_profiles
-  changed_when: "'changed=1' in mac_profiles.stdout"
+  changed_when: false
+  failed_when: mac_profiles.rc != 0 or (mac_profiles.stdout_lines | length) == 0
+
+- name: The agent user's profile directory
+  ansible.builtin.file:
+    path: "{{ mac_builder_home }}/{{ item }}"
+    state: directory
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "0755"
+  loop:
+    - Library/Developer
+    - Library/Developer/Xcode
+    - Library/Developer/Xcode/UserData
+    - Library/Developer/Xcode/UserData/Provisioning Profiles
+
+- name: The development profiles, for the agent user
+  ansible.builtin.copy:
+    src: "{{ item.split('\t')[0] }}"
+    dest: "{{ mac_builder_home }}/Library/Developer/Xcode/UserData/Provisioning Profiles/{{ item.split('\t')[1] }}.mobileprovision"
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "0644"
+  loop: "{{ mac_profiles.stdout_lines }}"
+  loop_control:
+    label: "{{ item.split('\t')[1] }}"

@@ -120,14 +120,15 @@ execroot() {
 # The .app inside the .ipa an ios_application target builds; prints its path.
 app_of() {  # app_of TARGET FLAGS...
   local target="$1"; shift
-  bazelisk build --disk_cache= "$target" "$@" >&2
+  # In $(...) bash 3.2 drops set -e, so a failed build must stop here by hand.
+  bazelisk build --disk_cache= "$target" "$@" >&2 || die "the build of $target failed"
   local ipa
   ipa="$(bazelisk cquery --disk_cache= --output=files "$target" "$@" 2>/dev/null | grep '\.ipa$' | head -1)"
   [ -n "$ipa" ] || die "no .ipa from $target"
   case "$ipa" in /*) ;; *) ipa="$(execroot "$BRIDGE_SLOT")/$ipa" ;; esac
   local out
   out="$(mktemp -d "${TMPDIR:-/tmp}/bridge-app.XXXXXX")"
-  unzip -q "$ipa" -d "$out"
+  unzip -q "$ipa" -d "$out" || die "cannot unpack $ipa"
   ls -d "$out"/Payload/*.app | head -1
 }
 
