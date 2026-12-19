@@ -39,13 +39,22 @@
       register: mac_kc_pass
       changed_when: "'made' in mac_kc_pass.stdout"
 
-    - name: The identity, for the import
+    - name: The identity, its password and its issuer, for the import
       ansible.builtin.copy:
-        src: "{{ mac_builder_signing_p12 | expanduser }}"
-        dest: "{{ mac_builder_home }}/.config/flowion-signing/identity.p12"
+        src: "{{ item.src }}"
+        dest: "{{ mac_builder_home }}/.config/flowion-signing/{{ item.dest }}"
         owner: "{{ mac_bridge_user }}"
         group: staff
         mode: "0600"
+      loop:
+        - { src: "{{ mac_builder_signing_p12 | expanduser }}", dest: identity.p12 }
+        - { src: "{{ mac_builder_signing_p12_pass | expanduser }}", dest: identity.pass }
+        # Apple's WWDR G3 intermediate (SHA-1 06EC06599F4ED0027CC58956B4D3AC1255114F35),
+        # which issued the identity. The System keychain has only the expired G1, so
+        # without it agent's identity is never valid and codesign cannot build the chain.
+        - { src: AppleWWDRCAG3.pem, dest: wwdr-g3.pem }
+      loop_control:
+        label: "{{ item.dest }}"
 
     - name: Import it into the agent's keychain, for codesign only
       ansible.builtin.shell: |
@@ -53,28 +62,35 @@
         dir=$HOME/.config/flowion-signing
         kc=$HOME/Library/Keychains/flowion-signing.keychain-db
         pass="$(cat "$dir/keychain-pass")"
+        trap 'rm -f "$dir/identity.p12" "$dir/identity.pass"' EXIT
         [ -e "$kc" ] || security create-keychain -p "$pass" "$kc"
         security set-keychain-settings "$kc"
         security unlock-keychain -p "$pass" "$kc"
         security list-keychains -d user -s "$kc"
-        if security find-identity -v -p codesigning "$kc" | grep -q {{ mac_builder_signing_sha1 }}; then
+        if ! grep -q 06EC06599F4ED0027CC58956B4D3AC1255114F35 <<<"$(security find-certificate -a -Z "$kc")"; then
+          security import "$dir/wwdr-g3.pem" -k "$kc" >/dev/null
+        fi
+        # Present at all (without -v): a run that imported but stopped short must not import twice.
+        if grep -q {{ mac_builder_signing_sha1 }} <<<"$(security find-identity -p codesigning "$kc")"; then
           echo present
         else
-          security import "$dir/identity.p12" -k "$kc" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          security import "$dir/identity.p12" -k "$kc" -P "$(cat "$dir/identity.pass")" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc" >/dev/null
-          security find-identity -v -p codesigning "$kc" | grep -q {{ mac_builder_signing_sha1 }}
           echo imported
         fi
-        rm -f "$dir/identity.p12"
+        security find-identity -v -p codesigning "$kc"
+        if ! grep -q {{ mac_builder_signing_sha1 }} <<<"$(security find-identity -v -p codesigning "$kc")"; then
+          echo "the identity is in the keychain but not valid (its chain?)" >&2
+          exit 1
+        fi
       args:
         executable: /bin/bash
       become_user: "{{ mac_bridge_user }}"
       become_flags: -H -S -n  # all three: this replaces the default, and -S is how sudo gets -K's password
-      environment:
-        P12_PASS: "{{ lookup('ansible.builtin.file', mac_builder_signing_p12_pass | expanduser) }}"
+      # No secret is in the command, its environment or its output (both
+      # passwords are read from files inside the script), so a failure shows.
       register: mac_import
       changed_when: "'imported' in mac_import.stdout"
-      no_log: true
 
 - name: The development profiles that name the identity
   ansible.builtin.shell: |
