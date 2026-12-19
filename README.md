@@ -120,7 +120,8 @@ The agents push to `main` the way Flowion's agents do; CI's Build & Test stands 
 push and production. They hold no production credentials.
 
 **One time, before the first run:** a fine-grained GitHub token for `flowionab/flowion` only
-(Contents, Pull requests and Workflows: read and write; 90-day expiry), saved on the Mac:
+(Contents, Pull requests and Workflows: read and write; Actions: read, so agents can watch
+CI; 90-day expiry), saved on the Mac:
 
 ```sh
 mkdir -p ~/.config/castle && pbpaste > ~/.config/castle/agents-github-token && chmod 600 ~/.config/castle/agents-github-token
@@ -177,7 +178,8 @@ The role already does it; the mini is one inventory host (commented out in `inve
 | `mac_builder_power` | `false` | `true` | never sleep, restart after a power cut, wake on LAN |
 | `mac_builder_state` | `present`, later `absent` | `present` | `absent` removes the tunnel, bridge, door, sshd drop-in, automatic login and the agent user |
 
-1. **Automatic login needs FileVault off,** and the role stops if it is on. macOS refuses
+1. **Automatic login needs FileVault off** (the owner's choice, 2026-12-20), and the role
+   stops if it is on. macOS refuses
    automatic login on a FileVault Mac, and unlocking FileVault over SSH (macOS 26) leaves it
    at the login window, where the agent is not the user at the screen and cannot see the
    phone. So the trade is: FileVault off, and a stolen mini gives up its disk (the agent's

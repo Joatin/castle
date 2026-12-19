@@ -15,9 +15,12 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
   only the owner's Mac key, so they fail. `--config=db` works, last on the line.
 - **iOS goes to the build Mac with `mac`** (`mac --help`). Commit first: it pushes HEAD
   to the Mac and builds that commit, in one of two queued slots.
-  - Swift unit tests need no Mac: `bazelisk test --config=swift //libs/apple/...` runs on
-    knight (the farm's Linux Swift toolchain). Only what needs Xcode goes to the Mac.
-  - `mac bazel test --test_tag_filters=host-xcode //clients/flowion/ios/...`: the
+  - **A plain `bazelisk test` (or `--config=swift`) covers iOS by itself:** `tools/bazel`
+    runs what Linux can here (Swift unit tests included), then sends the `host-xcode`
+    tests its patterns hold to the Mac at HEAD. `FLOWION_BAZEL_MAC=0` skips the Mac. Name
+    only the tests you need: `//clients/flowion/ios/...` includes accessibility audits that
+    hold a Mac slot for hours.
+  - `mac bazel test --test_tag_filters=host-xcode //clients/flowion/ios/...` by hand: the
     simulator tests (snapshots, accessibility audits), and `mac bazel build ...` for the
     app bundles. Never `--config=rbe` there either. Fetch a log or output with
     `mac get <path>`, the path as Bazel printed it (absolute, or `bazel-out/...`).
@@ -33,6 +36,15 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
   work the repository's way (`docs/agents/landing.md`, the `/ship` skill): rebase on
   `origin/main`, run the checks, push to `main`. CI's Build & Test must pass before
   anything deploys, so a red CI after your push is yours to fix forward.
+- **CI: look before you push, watch after.** The token reads Actions.
+  - Before: `gh run list --branch main --limit 5`. A red main is everyone's: fix it or name
+    it, never stack a push on it unmentioned.
+  - After: find your commit's runs (`gh run list --commit <sha>`) and wait in the
+    background with `gh run watch <id> --exit-status`; read a failure with
+    `gh run view <id> --log-failed`.
+  - Done means CI green on your commit and the deploy it starts; say which runs passed.
+    Rollout and production checks need production access, which knight has none of: hand
+    the owner the one thing to look at.
 {% if agents_owner_claude_md_content | default('') | length > 0 %}
 
 ---
