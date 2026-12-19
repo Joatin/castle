@@ -7,13 +7,15 @@
   register: mac_p12
   become: false
 
-- name: No identity to import yet
+- name: No identity to import (fine once agent's keychain has it)
   ansible.builtin.debug:
     msg: >-
-      {{ mac_builder_signing_p12 }} does not exist, so the agent user cannot sign
-      for the phone yet. Export "Apple Development: Created via API (5ZAJRJS73G)"
-      with SHA-1 {{ mac_builder_signing_sha1 }} from Keychain Access as .p12 to that
-      path, put its password in {{ mac_builder_signing_p12_pass }} (mode 600), and run again.
+      {{ mac_builder_signing_p12 }} is absent, so nothing is imported; agent keeps
+      what its keychain already holds. To import (again), from the castle checkout:
+      put the .p12's password in {{ mac_builder_signing_p12_pass }} (mode 600), run
+      `swift scripts/export-identity.swift {{ mac_builder_signing_sha1 }} {{ mac_builder_signing_p12 }}`
+      (Keychain Access holds two same-named identities, so pick by SHA-1, not by row),
+      run this playbook, then delete both files.
   when: not mac_p12.stat.exists
 
 - name: The agent's signing keychain, with the identity
