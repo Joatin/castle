@@ -7,7 +7,7 @@
 #   mac sim [flowion|installer]        build the simulator app at HEAD; run it on a simulator
 #   mac screenshot FILE.png [DEVICE]   a PNG of the booted simulator
 #   mac simctl ARGS...                 xcrun simctl ARGS (boot, openurl, ui appearance, ...)
-#   mac get PATH [FILE]                a file from the Mac's slot at HEAD (bazel-testlogs/..., bazel-bin/...)
+#   mac get PATH [FILE]                a file from the Mac's slot at HEAD, as Bazel printed it (absolute or bazel-out/...)
 #
 # Every command that builds pushes HEAD to the Mac first, so commit before you
 # call it: the Mac builds the commit, never your uncommitted files. The Mac

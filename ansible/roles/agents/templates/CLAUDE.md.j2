@@ -19,8 +19,8 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
     knight (the farm's Linux Swift toolchain). Only what needs Xcode goes to the Mac.
   - `mac bazel test --test_tag_filters=host-xcode //clients/flowion/ios/...`: the
     simulator tests (snapshots, accessibility audits), and `mac bazel build ...` for the
-    app bundles. Never `--config=rbe` there either. Fetch a log with
-    `mac get bazel-testlogs/<pkg>/<test>/test.log`.
+    app bundles. Never `--config=rbe` there either. Fetch a log or output with
+    `mac get <path>`, the path as Bazel printed it (absolute, or `bazel-out/...`).
   - `mac phone [flowion|installer]` builds the device app and installs and launches it on
     the owner's iPhone: this is how the owner sees iOS work (the `/install-phone` skill's
     steps, done by the Mac). Say which commit is on the phone.
