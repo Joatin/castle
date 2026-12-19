@@ -7,6 +7,8 @@
 #   mac sim [flowion|installer]        build the simulator app at HEAD; run it on a simulator
 #   mac screenshot FILE.png [DEVICE]   a PNG of the booted simulator
 #   mac simctl ARGS...                 xcrun simctl ARGS (boot, openurl, ui appearance, ...)
+#   mac devices                        the phones and simulators the Mac sees
+#   mac pair [DEVICE]                  pair the owner's phone with the Mac's agent user (the owner taps Trust)
 #   mac get PATH [FILE]                a file from the Mac's slot at HEAD, as Bazel printed it (absolute or bazel-out/...)
 #
 # Every command that builds pushes HEAD to the Mac first, so commit before you
@@ -21,7 +23,7 @@ key="$HOME/.ssh/castle_mac"
 opts=(-p "$port" -i "$key" -o BatchMode=yes -o ConnectTimeout=10
   -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$HOME/.ssh/known_hosts_mac")
 
-usage() { sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 bridge() {  # bridge VERB ARGS...: one call, quoted for the Mac's shlex
   local cmd
@@ -53,7 +55,8 @@ push() {  # push HEAD to the Mac's store under this worktree's name; no hooks, n
 [ $# -ge 1 ] || usage
 verb="$1"; shift
 case "$verb" in
-  ping | status) bridge "$verb" ;;
+  ping | status | devices) bridge "$verb" ;;
+  pair) bridge pair "$@" ;;
   simctl) bridge simctl "$@" ;;
   screenshot)
     [ $# -ge 1 ] || usage

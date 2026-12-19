@@ -9,3 +9,14 @@ mac_builder_home: "/Users/{{ mac_bridge_user }}"
 # limit (an iOS output base is tens of GB); a 3-hour accessibility audit holds
 # one slot, so two keep the queue moving.
 mac_builder_slots: 2
+
+# Signing for `mac phone`: match's development identity (the certificate every
+# `match Development io.flowion.*` profile names), exported by the owner from
+# Keychain Access as a .p12 next to the bridge keys, with its password in a
+# file beside it. The role imports it into a keychain only the agent user has,
+# and copies the matching profiles; App Store signing stays the owner's.
+mac_builder_signing_p12: "{{ mac_bridge_key_dir }}/apple-development.p12"
+mac_builder_signing_p12_pass: "{{ mac_bridge_key_dir }}/apple-development.p12.pass"
+mac_builder_signing_sha1: 2EEDB928D596330DDDD7EB1F9A910F4362217799
+mac_builder_team: CT8989UG4A
+mac_builder_profile_prefix: "match Development io.flowion."

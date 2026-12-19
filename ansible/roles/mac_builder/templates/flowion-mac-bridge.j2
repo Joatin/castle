@@ -15,6 +15,8 @@
 #   sim APP SHA                            build APP's simulator bundle, run it on a simulator
 #   screenshot [DEVICE]                    PNG of a booted simulator on stdout
 #   simctl ARGS...                         xcrun simctl ARGS
+#   devices                                the phones and simulators devicectl sees
+#   pair [DEVICE]                          pair a phone with this user (the owner taps Trust)
 #   get SHA PATH                           a file from the slot at SHA (logs, outputs) on stdout
 # bash 3.2 on purpose: it is the one macOS ships.
 
@@ -89,6 +91,17 @@ checkout() {
   say "slot $BRIDGE_SLOT at $(git -C "$dir" rev-parse --short HEAD)"
   cd "$dir"
   execroot "$BRIDGE_SLOT" >/dev/null
+  unlock_signing
+}
+
+# The agent's own keychain with the development identity (roles/mac_builder
+# signing.yml), unlocked for codesign; absent until the owner has exported it.
+unlock_signing() {
+  local kc="$HOME/Library/Keychains/flowion-signing.keychain-db"
+  local pass="$HOME/.config/flowion-signing/keychain-pass"
+  [ -e "$kc" ] && [ -s "$pass" ] || return 0
+  security unlock-keychain -p "$(cat "$pass")" "$kc"
+  security list-keychains -d user -s "$kc"
 }
 
 # A slot's execution root. Flowion builds with --symlink_prefix=/ (no bazel-out
@@ -180,6 +193,28 @@ case "$verb" in
     ;;
   simctl)
     exec xcrun simctl ${rest[@]+"${rest[@]}"}
+    ;;
+  devices)
+    exec xcrun devicectl list devices
+    ;;
+  pair)
+    # Pairing is per macOS user: the owner's pairing does not reach this one.
+    device="${rest[0]:-}"
+    if [ -z "$device" ]; then
+      json="$(mktemp)"
+      xcrun devicectl list devices --quiet --json-output "$json" >/dev/null
+      device="$(/usr/bin/python3 - "$json" <<'PY'
+import json, sys
+for d in json.load(open(sys.argv[1]))["result"]["devices"]:
+    if d.get("hardwareProperties", {}).get("reality") == "physical" \
+       and d.get("connectionProperties", {}).get("pairingState") != "paired":
+        print(d["identifier"]); break
+PY
+)"
+      [ -n "$device" ] || die "no unpaired phone in sight: connect it by USB, unlock it, then pair again"
+    fi
+    say "pairing $device: unlock the phone, tap Trust and enter its passcode"
+    exec xcrun devicectl manage pair --device "$device"
     ;;
   screenshot)
     shot="$(mktemp "${TMPDIR:-/tmp}/bridge-shot.XXXXXX").png"

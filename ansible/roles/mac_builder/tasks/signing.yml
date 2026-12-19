@@ -1,0 +1,104 @@
+# The agent user's signing: one development identity in a keychain of its own,
+# unlocked by the bridge, and the development profiles that name it.
+
+- name: Has the owner exported the development identity?
+  ansible.builtin.stat:
+    path: "{{ mac_builder_signing_p12 | expanduser }}"
+  register: mac_p12
+  become: false
+
+- name: No identity to import yet
+  ansible.builtin.debug:
+    msg: >-
+      {{ mac_builder_signing_p12 }} does not exist, so the agent user cannot sign
+      for the phone yet. Export "Apple Development: Created via API (5ZAJRJS73G)"
+      with SHA-1 {{ mac_builder_signing_sha1 }} from Keychain Access as .p12 to that
+      path, put its password in {{ mac_builder_signing_p12_pass }} (mode 600), and run again.
+  when: not mac_p12.stat.exists
+
+- name: The agent's signing keychain, with the identity
+  when: mac_p12.stat.exists
+  block:
+    - name: A directory for the keychain's password
+      ansible.builtin.file:
+        path: "{{ mac_builder_home }}/.config/flowion-signing"
+        state: directory
+        owner: "{{ mac_bridge_user }}"
+        group: staff
+        mode: "0700"
+
+    - name: The keychain's password, made once
+      ansible.builtin.shell: |
+        set -eu
+        f={{ mac_builder_home }}/.config/flowion-signing/keychain-pass
+        if [ ! -s "$f" ]; then
+          umask 077; openssl rand -hex 24 > "$f"
+          chown {{ mac_bridge_user }}:staff "$f"
+          echo made
+        fi
+      register: mac_kc_pass
+      changed_when: "'made' in mac_kc_pass.stdout"
+
+    - name: The identity, for the import
+      ansible.builtin.copy:
+        src: "{{ mac_builder_signing_p12 | expanduser }}"
+        dest: "{{ mac_builder_home }}/.config/flowion-signing/identity.p12"
+        owner: "{{ mac_bridge_user }}"
+        group: staff
+        mode: "0600"
+
+    - name: Import it into the agent's keychain, for codesign only
+      ansible.builtin.shell: |
+        set -euo pipefail
+        dir=$HOME/.config/flowion-signing
+        kc=$HOME/Library/Keychains/flowion-signing.keychain-db
+        pass="$(cat "$dir/keychain-pass")"
+        [ -e "$kc" ] || security create-keychain -p "$pass" "$kc"
+        security set-keychain-settings "$kc"
+        security unlock-keychain -p "$pass" "$kc"
+        security list-keychains -d user -s "$kc"
+        if security find-identity -v -p codesigning "$kc" | grep -q {{ mac_builder_signing_sha1 }}; then
+          echo present
+        else
+          security import "$dir/identity.p12" -k "$kc" -P "$P12_PASS" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$kc" >/dev/null
+          security find-identity -v -p codesigning "$kc" | grep -q {{ mac_builder_signing_sha1 }}
+          echo imported
+        fi
+        rm -f "$dir/identity.p12"
+      args:
+        executable: /bin/bash
+      become_user: "{{ mac_bridge_user }}"
+      become_flags: -H
+      environment:
+        P12_PASS: "{{ lookup('ansible.builtin.file', mac_builder_signing_p12_pass | expanduser) }}"
+      register: mac_import
+      changed_when: "'imported' in mac_import.stdout"
+      no_log: true
+
+- name: The development profiles that name the identity
+  ansible.builtin.shell: |
+    set -euo pipefail
+    dest="{{ mac_builder_home }}/Library/Developer/Xcode/UserData/Provisioning Profiles"
+    install -d -o {{ mac_bridge_user }} -g staff -m 0755 "{{ mac_builder_home }}/Library/Developer" \
+      "{{ mac_builder_home }}/Library/Developer/Xcode" "{{ mac_builder_home }}/Library/Developer/Xcode/UserData" "$dest"
+    changed=0
+    for f in "/Users/{{ mac_builder_owner }}/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision \
+             "/Users/{{ mac_builder_owner }}/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
+      [ -e "$f" ] || continue
+      p="$(security cms -D -i "$f" 2>/dev/null)" || continue
+      name="$(plutil -extract Name raw -o - - <<<"$p")"
+      team="$(plutil -extract TeamIdentifier.0 raw -o - - <<<"$p")"
+      case "$name" in "{{ mac_builder_profile_prefix }}"*) ;; *) continue ;; esac
+      [ "$team" = "{{ mac_builder_team }}" ] || continue
+      out="$dest/$(plutil -extract UUID raw -o - - <<<"$p").mobileprovision"
+      if ! cmp -s "$f" "$out"; then
+        install -o {{ mac_bridge_user }} -g staff -m 0644 "$f" "$out"
+        changed=1
+      fi
+    done
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: mac_profiles
+  changed_when: "'changed=1' in mac_profiles.stdout"

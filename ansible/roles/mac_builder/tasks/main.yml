@@ -140,6 +140,9 @@
   ansible.builtin.command: launchctl bootstrap system /Library/LaunchDaemons/io.castle.mac-bridge-tunnel.plist
   when: mac_tunnel.rc != 0
 
+- name: Signing for the phone
+  ansible.builtin.include_tasks: signing.yml
+
 - name: The agent user cannot read {{ mac_builder_owner }}'s files
   ansible.builtin.command: sudo -u {{ mac_bridge_user }} ls /Users/{{ mac_builder_owner }}
   register: mac_fence
