@@ -69,7 +69,7 @@
       args:
         executable: /bin/bash
       become_user: "{{ mac_bridge_user }}"
-      become_flags: -H
+      become_flags: -H -S -n  # all three: this replaces the default, and -S is how sudo gets -K's password
       environment:
         P12_PASS: "{{ lookup('ansible.builtin.file', mac_builder_signing_p12_pass | expanduser) }}"
       register: mac_import
