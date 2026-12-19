@@ -1,0 +1,208 @@
+- name: The bridge's keypairs
+  ansible.builtin.include_role:
+    name: mac_bridge_keys
+
+- name: Close {{ mac_builder_owner }}'s home to other users (staff could read ~/.config/gcloud)
+  ansible.builtin.file:
+    path: "/Users/{{ mac_builder_owner }}"
+    mode: "0700"
+
+- name: Does {{ mac_bridge_user }} exist?
+  ansible.builtin.command: id -u {{ mac_bridge_user }}
+  register: mac_user
+  changed_when: false
+  failed_when: false
+
+- name: Create {{ mac_bridge_user }}, a standard user with a password nobody keeps (SSH keys only)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    sysadminctl -addUser {{ mac_bridge_user }} -fullName "Flowion agent" -shell /bin/zsh \
+      -home {{ mac_builder_home }} -password "$(openssl rand -base64 30)" 2>&1
+    createhomedir -c -u {{ mac_bridge_user }} >/dev/null
+  args:
+    executable: /bin/bash
+  no_log: true
+  when: mac_user.rc != 0
+
+- name: Keep {{ mac_bridge_user }} off the login window
+  ansible.builtin.command: dscl . -create /Users/{{ mac_bridge_user }} IsHidden 1
+  changed_when: false
+  when: not (mac_builder_autologin | bool)
+
+- name: The agent user's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ mac_builder_home }}", mode: "0700" }
+    - { path: "{{ mac_builder_home }}/.ssh", mode: "0700" }
+    - { path: "{{ mac_builder_home }}/Library/Logs", mode: "0755" }
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Knight's key may run only the bridge, only through the tunnel
+  ansible.builtin.copy:
+    dest: "{{ mac_builder_home }}/.ssh/authorized_keys"
+    content: >
+      from="127.0.0.1,::1",restrict,command="/usr/local/libexec/flowion-mac-bridge"
+      {{ lookup('ansible.builtin.file', (mac_bridge_key_dir | expanduser) ~ '/knight.pub') }}
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "0600"
+
+- name: The tunnel's private key
+  ansible.builtin.copy:
+    src: "{{ (mac_bridge_key_dir | expanduser) ~ '/tunnel' }}"
+    dest: "{{ mac_builder_home }}/.ssh/castle_tunnel"
+    owner: "{{ mac_bridge_user }}"
+    group: staff
+    mode: "0600"
+  notify: Restart the bridge tunnel
+
+- name: Install flowion-mac-bridge
+  ansible.builtin.template:
+    src: flowion-mac-bridge.j2
+    dest: /usr/local/libexec/flowion-mac-bridge
+    owner: root
+    group: wheel
+    mode: "0755"
+
+# The phone door (mac_builder_phone_door): where agent is never the user at the
+# screen (the MacBook), macOS hides a USB phone from it. One root-owned installer,
+# reached through one sudo rule, checks an app the agent staged (team, bundle id,
+# links) and installs it as the owner, in the owner's session. Where agent logs in
+# at the screen (the Mac mini), it sees the phone itself and the door is removed.
+- name: The phone door
+  when: mac_builder_phone_door | bool
+  block:
+    - name: Where the bridge stages an app for the phone
+      ansible.builtin.file:
+        path: "{{ mac_builder_phone_stage }}"
+        state: directory
+        owner: "{{ mac_bridge_user }}"
+        group: staff
+        mode: "0755"
+
+    - name: Install flowion-phone-install
+      ansible.builtin.template:
+        src: flowion-phone-install.j2
+        dest: /usr/local/libexec/flowion-phone-install
+        owner: root
+        group: wheel
+        mode: "0755"
+
+    - name: "{{ mac_bridge_user }} may run flowion-phone-install as root, and nothing else"
+      ansible.builtin.copy:
+        content: |
+          # castle roles/mac_builder: the agent user's one door to the owner's phone.
+          {{ mac_bridge_user }} ALL=(root) NOPASSWD: /usr/local/libexec/flowion-phone-install
+        dest: /etc/sudoers.d/castle-flowion-phone
+        owner: root
+        group: wheel
+        mode: "0440"
+        validate: /usr/sbin/visudo -cf %s
+
+- name: No phone door where the agent sees the phone itself
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/sudoers.d/castle-flowion-phone
+    - /usr/local/libexec/flowion-phone-install
+    - "{{ mac_builder_phone_stage }}"
+  when: not (mac_builder_phone_door | bool)
+
+- name: sshd takes only {{ mac_bridge_user }}, only with a key
+  ansible.builtin.template:
+    src: sshd.conf.j2
+    dest: /etc/ssh/sshd_config.d/050-castle-mac-bridge.conf
+    owner: root
+    group: wheel
+    mode: "0644"
+
+# macOS makes them when Remote Login first starts; the check below needs them first.
+- name: sshd's host keys
+  ansible.builtin.command: ssh-keygen -A
+  args:
+    creates: /etc/ssh/ssh_host_ed25519_key
+
+# A drop-in cannot be validated alone (validate's %s), so check the whole config.
+- name: sshd's configuration is valid
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Is Remote Login (sshd) on?
+  ansible.builtin.command: launchctl print system/com.openssh.sshd
+  register: mac_sshd
+  changed_when: false
+  failed_when: false
+
+- name: Turn Remote Login on
+  ansible.builtin.shell: |
+    launchctl enable system/com.openssh.sshd
+    launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist
+  when: mac_sshd.rc != 0
+
+- name: Is Remote Login limited to a group of users?
+  ansible.builtin.command: dscl . -read /Groups/com.apple.access_ssh
+  register: mac_access_ssh
+  changed_when: false
+  failed_when: false
+
+- name: Let {{ mac_bridge_user }} through that limit
+  ansible.builtin.command: dseditgroup -o edit -a {{ mac_bridge_user }} -t user com.apple.access_ssh
+  when: mac_access_ssh.rc == 0 and mac_bridge_user not in mac_access_ssh.stdout
+  changed_when: true
+
+- name: The tunnel to the agents container, kept up by launchd
+  ansible.builtin.template:
+    src: tunnel.plist.j2
+    dest: /Library/LaunchDaemons/io.castle.mac-bridge-tunnel.plist
+    owner: root
+    group: wheel
+    mode: "0644"
+  notify: Restart the bridge tunnel
+
+- name: Is the tunnel loaded?
+  ansible.builtin.command: launchctl print system/io.castle.mac-bridge-tunnel
+  register: mac_tunnel
+  changed_when: false
+  failed_when: false
+
+- name: Load the tunnel
+  ansible.builtin.command: launchctl bootstrap system /Library/LaunchDaemons/io.castle.mac-bridge-tunnel.plist
+  when: mac_tunnel.rc != 0
+
+- name: Signing for the phone
+  ansible.builtin.include_tasks: signing.yml
+
+- name: The agent logs in at the screen (a Mac of its own)
+  ansible.builtin.include_tasks: autologin.yml
+  when: mac_builder_autologin | bool
+
+- name: Never sleep, and come back after a power cut (a Mac of its own)
+  ansible.builtin.command: pmset -a sleep 0 disksleep 0 displaysleep 10 autorestart 1 womp 1
+  changed_when: false
+  when: mac_builder_power | bool
+
+- name: The agent user cannot read {{ mac_builder_owner }}'s files
+  ansible.builtin.command: sudo -u {{ mac_bridge_user }} ls /Users/{{ mac_builder_owner }}
+  register: mac_fence
+  changed_when: false
+  failed_when: mac_fence.rc == 0
+
+- name: The bridge answers locally
+  ansible.builtin.command: sudo -H -u {{ mac_bridge_user }} env SSH_ORIGINAL_COMMAND=ping /usr/local/libexec/flowion-mac-bridge
+  args:
+    chdir: /
+  register: mac_ping
+  changed_when: false
+
+- name: Build Mac
+  ansible.builtin.debug:
+    msg:
+      - "{{ mac_ping.stdout }}"
+      - "Tunnel log: {{ mac_builder_home }}/Library/Logs/mac-bridge-tunnel.log (it retries until the agents container accepts it)"

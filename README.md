@@ -167,29 +167,39 @@ is the owner's MacBook (`mac.yml -K`, `roles/mac_builder`); the Mac mini will re
   `CT8989UG4A`, an `io.flowion` bundle id, no link leaving the bundle) and installs it with
   `devicectl` as the owner in the owner's session. That rule is the one door in the fence.
 
-**The Mac mini plan.** A machine of its own, so the agent can *be* the user at the screen:
+**The Mac mini plan.** A machine of its own, so the agent can *be* the user at the screen.
+The role already does it; the mini is one inventory host (commented out in `inventory.yml`):
 
-1. **`agent` logs in automatically at boot.** Its own `devicectl` then sees and pairs the phone
-   (`mac pair` comes back; the owner taps Trust once), and `flowion-phone-install` with its sudo
-   rule goes away: no door. The owner's admin account exists only for Ansible.
-2. **FileVault stays on.** Automatic login does not work with FileVault, so after a restart
-   the disk waits for a password. macOS 26 can unlock FileVault over SSH before anyone logs in
-   (Apple silicon, Remote Login on; reliable over Ethernet, Wi-Fi only on recent point
-   releases). So: wired Ethernet, and planned restarts through `fdesetup authrestart`. The
-   pre-boot unlock takes the admin password over SSH; it is the one password login allowed.
+| Variable | MacBook | Mac mini | What it does |
+|---|---|---|---|
+| `mac_builder_phone_door` | `true` | `false` | the sudo door above; off, the bridge runs `devicectl` as the agent |
+| `mac_builder_autologin` | `false` | `true` | the agent logs in at the screen after every boot |
+| `mac_builder_power` | `false` | `true` | never sleep, restart after a power cut, wake on LAN |
+| `mac_builder_state` | `present`, later `absent` | `present` | `absent` removes the tunnel, bridge, door, sshd drop-in, automatic login and the agent user |
+
+1. **Automatic login needs FileVault off,** and the role stops if it is on. macOS refuses
+   automatic login on a FileVault Mac, and unlocking FileVault over SSH (macOS 26) leaves it
+   at the login window, where the agent is not the user at the screen and cannot see the
+   phone. So the trade is: FileVault off, and a stolen mini gives up its disk (the agent's
+   development signing key, which is revocable, a checkout of Flowion, and a tunnel key that
+   can only forward one port). No production credential is on it. The other way, FileVault on,
+   needs a person to log the agent in by Screen Sharing after every restart, or keeps the
+   sudo door.
+2. **The agent's password stays one nobody keeps:** automatic login sets a new random one and
+   writes it only to `/etc/kcpassword` (root, 600), the file macOS reads at boot.
 3. **On the home network, like the MacBook,** not on the Rack: the tunnel keeps "the Rack
    never connects home", and the phone stays reachable on home Wi-Fi. Installs work wirelessly
    (the owner's phone on the MacBook, 2026-12-20): once paired, the phone needs no cable, so
-   the mini can sit anywhere on the home network.
-4. **Power:** `pmset` never sleeps, restart after a power failure, and (with FileVault) a way
-   to unlock after an unplanned restart (item 2).
+   the mini can sit anywhere on the home network. Wired Ethernet still, for the tunnel.
+4. **Pair once:** `mac pair` from knight, the owner taps Trust on the phone.
 5. **Disk: 1 TB.** Each slot's output base grows to 20-45 GB; with the repository cache, Xcode,
    simulator runtimes and the agent's simulators, 512 GB fills, as the MacBook nearly did.
 6. **Slots:** start at 2, then measure; an M4 Pro may take 3.
-7. **Inventory:** one more host in `mac_builders`, with `ansible_connection: ssh` instead of
-   `local`. The roles stay; the phone door becomes a variable that is off on the mini.
-8. **The MacBook afterwards:** remove `agent`, the tunnel, the sudo rule and the sshd drop-in
-   (a `state: absent` run of the role), so nothing keeps a door open on a personal machine.
+7. **The MacBook afterwards:** `mac_builder_state: absent` on its inventory line and one
+   `mac.yml -K` run, so nothing keeps a door open on a personal machine.
+
+Untested until the mini exists: automatic login, the no-door phone path, power settings and
+`absent`. The MacBook's variables keep it exactly as it runs today.
 
 ## Security
 

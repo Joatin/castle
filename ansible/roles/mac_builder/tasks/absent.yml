@@ -1,0 +1,53 @@
+# Take the build Mac away again (mac_builder_state: absent): the tunnel, the
+# bridge, the phone door, sshd's drop-in, automatic login and the agent user
+# with everything in its home (store, slots, output bases, keychain). Remote
+# Login stays as it is: it was the owner's to turn on. The keypairs on the
+# controller stay too: knight's side uses them for the next build Mac.
+
+- name: Stop the tunnel
+  ansible.builtin.shell: launchctl bootout system/io.castle.mac-bridge-tunnel 2>/dev/null || true
+  changed_when: false
+
+- name: Remove the tunnel, the bridge, the phone door and sshd's drop-in
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /Library/LaunchDaemons/io.castle.mac-bridge-tunnel.plist
+    - /usr/local/libexec/flowion-mac-bridge
+    - /usr/local/libexec/flowion-phone-install
+    - /etc/sudoers.d/castle-flowion-phone
+    - /etc/ssh/sshd_config.d/050-castle-mac-bridge.conf
+    - "{{ mac_builder_phone_stage }}"
+
+- name: sshd's configuration is still valid
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Who logs in automatically?
+  ansible.builtin.command: defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser
+  register: mac_autologin
+  changed_when: false
+  failed_when: false
+
+- name: Stop logging {{ mac_bridge_user }} in at boot
+  ansible.builtin.shell: |
+    defaults delete /Library/Preferences/com.apple.loginwindow autoLoginUser
+    rm -f /etc/kcpassword
+  when: mac_autologin.stdout | trim == mac_bridge_user
+
+- name: Does {{ mac_bridge_user }} exist?
+  ansible.builtin.command: id -u {{ mac_bridge_user }}
+  register: mac_user
+  changed_when: false
+  failed_when: false
+
+- name: Delete {{ mac_bridge_user }} and its home
+  ansible.builtin.command: sysadminctl -deleteUser {{ mac_bridge_user }}
+  when: mac_user.rc == 0
+
+- name: Gone
+  ansible.builtin.command: id -u {{ mac_bridge_user }}
+  register: mac_gone
+  changed_when: false
+  failed_when: mac_gone.rc == 0

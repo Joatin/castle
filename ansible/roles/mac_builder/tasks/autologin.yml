@@ -1,0 +1,44 @@
+# The agent logs in at the screen after every boot, so its own devicectl sees
+# and pairs the phone (no phone door). macOS refuses automatic login while
+# FileVault is on, so this stops on a FileVault Mac rather than half-work.
+# The agent's password stays one nobody keeps: a new random one, written only
+# to /etc/kcpassword (root, 600), the file automatic login reads.
+
+- name: FileVault is off (automatic login cannot work with it on)
+  ansible.builtin.command: fdesetup isactive
+  register: mac_filevault
+  changed_when: false
+  failed_when: mac_filevault.stdout | trim == 'true'
+
+- name: Who logs in automatically now?
+  ansible.builtin.command: defaults read /Library/Preferences/com.apple.loginwindow autoLoginUser
+  register: mac_autologin
+  changed_when: false
+  failed_when: false
+
+- name: Log {{ mac_bridge_user }} in at boot, with a password only /etc/kcpassword holds
+  ansible.builtin.shell: |
+    set -euo pipefail
+    pw="$(openssl rand -base64 24)"
+    sysadminctl -resetPasswordFor {{ mac_bridge_user }} -newPassword "$pw" 2>&1
+    # kcpassword: the password and a NUL, padded to a multiple of 12, XORed
+    # with Apple's fixed 11-byte key (obfuscation, hence root and 600).
+    PW="$pw" /usr/bin/python3 -c '
+    import os
+    key = [0x7D, 0x89, 0x52, 0x23, 0xD2, 0xBC, 0xDD, 0xEA, 0xA3, 0xB9, 0x1F]
+    b = bytearray(os.environ["PW"].encode()) + b"\0"
+    b += b"\0" * (-len(b) % 12)
+    out = bytes(x ^ key[i % len(key)] for i, x in enumerate(b))
+    fd = os.open("/etc/kcpassword", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, out); os.close(fd)'
+    chown root:wheel /etc/kcpassword
+    defaults write /Library/Preferences/com.apple.loginwindow autoLoginUser {{ mac_bridge_user }}
+  args:
+    executable: /bin/bash
+  no_log: true
+  when: mac_autologin.stdout | trim != mac_bridge_user
+
+- name: A user who logs in at the screen is not hidden from it
+  ansible.builtin.command: dscl . -delete /Users/{{ mac_bridge_user }} IsHidden
+  changed_when: false
+  failed_when: false

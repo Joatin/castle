@@ -23,3 +23,14 @@ mac_builder_profile_prefix: "match Development io.flowion."
 # Where the bridge stages a built app for flowion-phone-install (agent writes,
 # the installer copies out of it as root).
 mac_builder_phone_stage: /Users/Shared/flowion-phone
+
+# present: build the Mac; absent: take every piece away (the MacBook after the mini).
+mac_builder_state: present
+# The phone door (flowion-phone-install and its sudo rule) for a Mac where the
+# agent is never the user at the screen. Off where it logs in at the screen.
+mac_builder_phone_door: true
+# Log the agent in at the screen after every boot (a Mac of its own; needs
+# FileVault off). Then it sees and pairs the phone itself: set the door off.
+mac_builder_autologin: false
+# Never sleep, restart after a power cut (a Mac of its own, not a laptop).
+mac_builder_power: false

@@ -16,3 +16,13 @@ all:
         macbook:
           ansible_connection: local
           ansible_become: true
+          # After the Mac mini takes over: mac_builder_state: absent, run once.
+        # The Mac mini, a Mac of its own (README, "The build Mac"):
+        # macmini:
+        #   ansible_host: macmini.localdomain
+        #   ansible_user: <its admin account>
+        #   ansible_become: true
+        #   mac_builder_owner: <its admin account>
+        #   mac_builder_autologin: true   # FileVault off; agent at the screen
+        #   mac_builder_phone_door: false # so it sees and pairs the phone itself
+        #   mac_builder_power: true
