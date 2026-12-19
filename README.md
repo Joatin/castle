@@ -178,9 +178,9 @@ is the owner's MacBook (`mac.yml -K`, `roles/mac_builder`); the Mac mini will re
    releases). So: wired Ethernet, and planned restarts through `fdesetup authrestart`. The
    pre-boot unlock takes the admin password over SSH; it is the one password login allowed.
 3. **On the home network, like the MacBook,** not on the Rack: the tunnel keeps "the Rack
-   never connects home", and the phone (home Wi-Fi) stays reachable. Test wireless installs
-   (a paired phone on the same Wi-Fi) on the MacBook first: if they work, the phone need not
-   sit on a cable next to the mini.
+   never connects home", and the phone stays reachable on home Wi-Fi. Installs work wirelessly
+   (the owner's phone on the MacBook, 2026-12-20): once paired, the phone needs no cable, so
+   the mini can sit anywhere on the home network.
 4. **Power:** `pmset` never sleeps, restart after a power failure, and (with FileVault) a way
    to unlock after an unplanned restart (item 2).
 5. **Disk: 1 TB.** Each slot's output base grows to 20-45 GB; with the repository cache, Xcode,
