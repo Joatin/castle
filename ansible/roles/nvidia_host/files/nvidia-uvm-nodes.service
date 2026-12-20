@@ -12,6 +12,11 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/nvidia-modprobe -u -c=0
 ExecStart=/usr/bin/nvidia-modprobe -c=0
+# /dev/nvidiactl and /dev/nvidia-caps: the modprobes above leave them out, and
+# Incus passes a container only the nodes that exist when it starts. Without
+# this, a container started at boot had no nvidiactl and nvidia-smi failed in it
+# (2026-12-20, after knight restarted) until the container was restarted.
+ExecStart=/usr/bin/nvidia-smi -L
 
 [Install]
 WantedBy=multi-user.target

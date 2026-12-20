@@ -94,6 +94,16 @@
   register: nebula_run_push
   changed_when: "'pushed' in nebula_run_push.stdout"
 
+# A container that started before the host had /dev/nvidiactl (a boot before
+# nvidia-uvm-nodes made it) never gets it: restart it once the host has it.
+- name: Restart {{ nebula_container }} if it started without the GPU's control device
+  ansible.builtin.shell: |
+    set -eu
+    if incus exec {{ nebula_container }} -- test -e /dev/nvidiactl; then echo present
+    else incus restart {{ nebula_container }}; echo restarted; fi
+  register: nebula_gpu_nodes
+  changed_when: "'restarted' in nebula_gpu_nodes.stdout"
+
 - name: CUDA works as {{ nebula_user }}
   ansible.builtin.command: >-
     incus exec {{ nebula_container }} -- su - {{ nebula_user }} -c 'nvidia-smi -L'
