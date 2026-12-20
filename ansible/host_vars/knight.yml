@@ -108,10 +108,14 @@ nativelink_otlp_metrics_port: 4327
 # directories (executables are copied there, not hard-linked) and for btrfs.
 nativelink_cas_max_bytes: 700000000000
 nativelink_ac_max_bytes: 20000000000
-# Actions running at once. Memory decides, not this number: the scheduler
-# (historical_resource) reserves each action's measured memory against the
-# worker's 14 GiB, so this is only the ceiling for many small actions.
-nativelink_max_inflight_tasks: 16
+# Actions running at once. The scheduler (historical_resource) still reserves
+# each action's measured memory against the worker's 14 GiB, so memory guards
+# against the OOM killer; this caps the count. It was 16, and 16 is what bound:
+# in the first burst seen in production (2026-12-20 ~19:46Z) 16 ran and 12
+# queued for up to 3 minutes while the CPU was ~67% busy and host memory ~40-65%
+# used. 20 is the 10900K's thread count. Watch the build-farm dashboard's rack
+# row: if CPU sits pinned near 100% under bursts, this has gone past useful.
+nativelink_max_inflight_tasks: 20
 # What an action never measured before reserves until it has been: generous,
 # because a fresh cache measures nothing yet.
 nativelink_cold_start_memory_kb: 2097152
