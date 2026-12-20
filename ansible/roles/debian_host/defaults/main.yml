@@ -1,0 +1,2 @@
+# A ceiling on every CPU's frequency, in MHz, applied at boot; 0 is no ceiling.
+cpu_max_freq_mhz: 0

@@ -189,6 +189,34 @@
     state: started
     enabled: true
 
+- name: A ceiling on CPU frequency, at every boot ({{ cpu_max_freq_mhz }} MHz, 0 is none)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cpu-max-freq.service
+    mode: "0644"
+    content: |
+      # Managed by Ansible (castle, roles/debian_host): cpu_max_freq_mhz.
+      [Unit]
+      Description=Cap every CPU at {{ cpu_max_freq_mhz }} MHz
+      After=sysinit.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/bin/sh -c 'for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_max_freq; do echo {{ (cpu_max_freq_mhz | int) * 1000 }} > "$f"; done'
+
+      [Install]
+      WantedBy=multi-user.target
+  register: cpu_max_freq_unit
+  when: cpu_max_freq_mhz | int > 0
+
+- name: Apply the CPU frequency ceiling now and at boot
+  ansible.builtin.systemd:
+    name: cpu-max-freq.service
+    enabled: true
+    state: "{{ 'restarted' if cpu_max_freq_unit is changed else 'started' }}"
+    daemon_reload: "{{ cpu_max_freq_unit is changed }}"
+  when: cpu_max_freq_mhz | int > 0
+
 - name: Check disk health
   ansible.builtin.shell: |
     set -o pipefail
