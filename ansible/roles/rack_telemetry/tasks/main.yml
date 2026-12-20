@@ -72,7 +72,10 @@
     - name: Stop when a container keeps no journal on disk
       ansible.builtin.assert:
         that: item.stat.isdir | default(false)
-        fail_msg: "{{ item.item }} has no persistent journal at {{ item.invocation.module_args.path }}"
+        # Built from the container's name: a stat result carries no
+        # `invocation`, and Ansible resolves this message even when the
+        # assertion holds.
+        fail_msg: "{{ item.item }} has no persistent journal at /var/lib/incus/storage-pools/{{ incus_pool_name }}/containers/{{ item.item }}/rootfs/var/log/journal"
         quiet: true
       loop: "{{ rack_telemetry_journals.results }}"
       loop_control:
