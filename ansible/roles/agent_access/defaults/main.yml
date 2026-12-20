@@ -33,8 +33,11 @@ agent_access_grafana_email: knight-agent@knight.flowion.internal
 agent_access_kubectl_version: v1.36.8
 agent_access_kubectl_sha256: ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
 
-# knight's own GitHub identity: the flowion-knight App (Contents rw, Actions
-# read, Metadata read, installed on flowion only). Empty until the owner
+# knight's own GitHub identity: the flowion-knight App, installed on flowion
+# only. Contents, Actions, Workflows and Pull requests write, Metadata read:
+# Workflows and Actions write on purpose, so the agents can fix CI and run it,
+# and Pull requests for the PR-based flow to come (owner, 2026-12-21). It has
+# no Administration, Secrets or Environments. Empty until the owner
 # creates it. Then: its client id and installation id here, and its private
 # key at agent_access_github_key_file on the Mac running Ansible, which this
 # role copies into the minter; delete it from the Mac afterwards. While the

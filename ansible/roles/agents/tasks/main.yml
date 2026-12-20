@@ -104,7 +104,7 @@
       {{ agents_github_token_file }} does not exist on this Mac. Create a fine-grained
       token for {{ agents_repo }} (contents and pull requests: read and write, with an
       expiry), save it there with mode 600 and run the playbook again.
-  when: not agents_token_file.stat.exists
+  when: not agents_token_file.stat.exists and not (agent_access_github_client_id | default(''))
 
 # Once knight has its own GitHub App (roles/agent_access), the owner's token
 # stays out of the container: agent_access removes it and git and gh use the App.

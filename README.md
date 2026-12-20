@@ -167,13 +167,16 @@ prints (also `curl http://agent-minter:8080/jwks` from the agents container)
 identically as `infra/terraform/knight-agent-jwks.json` and
 `infra/charts/backing/files/knight-agent-jwks.json`. Deleting both revokes it.
 
-**knight's own GitHub identity:** create the `flowion-knight` App (Contents
-read and write, Actions read, Metadata read, nothing else; installed on
-flowion only), put its client id and installation id in `host_vars/knight.yml`
-and its private key at `~/.config/castle/flowion-knight-app.pem`, run the
-playbook, then delete that file and revoke the owner's token. From then on git
-and gh in the agents container use the App, and the owner's token is gone
-from the container.
+**knight's own GitHub identity:** the `flowion-knight` App (installed on
+flowion only; Contents, Actions, Workflows and Pull requests write, Metadata
+read, and no Administration, Secrets or Environments). Workflows and Actions
+write are on purpose: the agents fix CI and run it (owner, 2026-12-21). So the
+App can change CI, which deploys; what it cannot do is read the repository's
+secrets or change who may do what. Its ids are in `host_vars/knight.yml`; its
+private key lives only in the minter. git and gh in the agents container use
+it, and the owner's token is gone from the container (since 2026-12-21).
+To rotate the key: generate a new one, put it at
+`~/.config/castle/flowion-knight-app.pem`, run the playbook, delete the file.
 
 ## The build Mac (iOS for knight's agents)
 
