@@ -135,3 +135,9 @@ nativelink_worker_platform_properties:
   cpu_count: "16000"
   # 14 GiB in KiB.
   memory_kb: "14680064"
+
+# The 10900K's top boost (5.3 GHz, Thermal Velocity Boost) is capped at 4.9 GHz
+# (the owner's choice, 2026-12-20): knight panicked on a machine check from core 5
+# (CPUs 5 and 15), the core that also ran ~20 C hotter than its neighbours. The cap
+# takes the hottest boost off it for a little single-thread speed. 0 removes it.
+cpu_max_freq_mhz: 4900
