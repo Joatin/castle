@@ -1,7 +1,8 @@
 # A GitHub Actions runner in the gha-flowion container, registered on one
-# repository with one label. Nothing targets it yet (2026-12-19): Flowion's CI
-# runs on ARC pods on GKE (ADR-0219), which replaced a home PC that went down.
-# A workflow opts in with `runs-on: knight`.
+# repository with one label. Flowion's ADR-0470 (2026-12-20) moves CI here:
+# its jobs run on `${{ vars.CI_RUNNER || 'flowion-ci' }}`, so the repository
+# variable CI_RUNNER=knight sends them to this runner, and they build on
+# knight's NativeLink (FLOWION_RACK below tells .github/actions/build-farm-key).
 gha_runner_container: gha-flowion
 gha_runner_user: runner
 gha_runner_home: /home/runner
@@ -26,3 +27,21 @@ gha_runner_packages:
   - git-lfs
   - curl
   - ca-certificates
+  # What CI's GKE runner image adds (services/ci-runner): a C toolchain for the
+  # few actions that stay on the client, and the tools ci.yml's steps call.
+  - build-essential
+  - python3
+  - jq
+  - unzip
+  - zstd
+  - xz-utils
+  - file
+
+# bazelisk, pinned like the agents' (roles/agents); Flowion's .bazelversion
+# picks Bazel. sha256 of bazelisk-linux-amd64 v1.31.0 from the release.
+gha_runner_bazelisk_version: "1.31.0"
+gha_runner_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+# In the runner's environment (its .env): .github/actions/build-farm-key builds
+# on the rack's NativeLink (--config=knight-ci) when this is set.
+gha_runner_env:
+  FLOWION_RACK: knight

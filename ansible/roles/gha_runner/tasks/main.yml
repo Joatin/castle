@@ -86,6 +86,9 @@
       no_log: true
       changed_when: true
 
+- name: CI's tools on the runner
+  ansible.builtin.include_tasks: ci_tools.yml
+
 - name: Run the runner as a service
   ansible.builtin.shell: |
     set -euo pipefail
@@ -98,6 +101,10 @@
     unit="$(incus exec "$c" -- cat {{ gha_runner_dir }}/.service)"
     incus exec "$c" -- systemctl is-enabled --quiet "$unit" || { incus exec "$c" -- systemctl enable "$unit"; changed=1; }
     incus exec "$c" -- systemctl is-active --quiet "$unit" || { incus exec "$c" -- systemctl start "$unit"; changed=1; }
+    {% if gha_runner_tools is defined and 'env_changed=1' in gha_runner_tools.stdout %}
+    # The runner reads .env only at start.
+    incus exec "$c" -- systemctl restart "$unit"; changed=1
+    {% endif %}
     echo "unit=$unit changed=$changed"
   args:
     executable: /bin/bash

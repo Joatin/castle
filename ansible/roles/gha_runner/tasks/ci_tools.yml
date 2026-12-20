@@ -1,0 +1,60 @@
+# What Flowion's CI needs on this runner beyond git (ADR-0470): bazelisk, a
+# system bazelrc that keeps Bazel's downloads between jobs, and the runner's
+# environment that tells CI it is on the rack. Pushed only when they differ;
+# a changed environment restarts the runner, which reads .env at start.
+
+- name: Download bazelisk {{ gha_runner_bazelisk_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/bazelbuild/bazelisk/releases/download/v{{ gha_runner_bazelisk_version }}/bazelisk-linux-amd64"
+    dest: "{{ gha_runner_host_dir }}/bazelisk"
+    checksum: "sha256:{{ gha_runner_bazelisk_sha256 }}"
+    mode: "0755"
+
+- name: The runner's bazelrc and environment
+  ansible.builtin.copy:
+    dest: "{{ gha_runner_host_dir }}/{{ item.name }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: bazel.bazelrc
+      content: |
+        # /etc/bazel.bazelrc on castle's CI runner (gha_runner), read before
+        # Flowion's .bazelrc. A persistent runner keeps Bazel's downloads on its
+        # own disk, where GKE's pods share a bucket (services/ci-runner).
+        common --repository_cache={{ gha_runner_home }}/.cache/bazel-repository-cache
+        common --repo_contents_cache={{ gha_runner_home }}/.cache/bazel-repo-contents
+    - name: runner.env
+      content: |
+        {% for k, v in gha_runner_env.items() %}
+        {{ k }}={{ v }}
+        {% endfor %}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Copy bazelisk, the bazelrc and the environment into the container when they differ
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ gha_runner_container }}
+    changed=0; env_changed=0
+    push() {  # push <host file> <container path> <mode>
+      want="$(sha256sum "$1" | cut -d' ' -f1)"
+      have="$(incus exec "$c" -- sh -c "sha256sum '$2' 2>/dev/null | cut -d' ' -f1" || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode "$3" "$1" "$c$2"
+        changed=1
+        return 0
+      fi
+      return 1
+    }
+    push {{ gha_runner_host_dir }}/bazelisk /usr/local/bin/bazelisk 0755 || true
+    incus exec "$c" -- ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
+    push {{ gha_runner_host_dir }}/bazel.bazelrc /etc/bazel.bazelrc 0644 || true
+    if push {{ gha_runner_host_dir }}/runner.env {{ gha_runner_dir }}/.env 0644; then
+      incus exec "$c" -- chown {{ gha_runner_user }}:{{ gha_runner_user }} {{ gha_runner_dir }}/.env
+      env_changed=1
+    fi
+    echo "changed=$changed env_changed=$env_changed"
+  args:
+    executable: /bin/bash
+  register: gha_runner_tools
+  changed_when: "'changed=1' in gha_runner_tools.stdout"
