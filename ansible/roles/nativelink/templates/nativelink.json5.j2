@@ -104,8 +104,14 @@
           { name: {{ c.name | to_json }}, memory_kb: {{ c.memory_kb | int }} },
 {% endfor %}
         ],
-        // No snapshot_store: what it learns lives in memory and is learned
-        // again after a restart. NativeLink 1.10.2's filesystem store writes
+        // What it learned before the last restart: saved from the admin API's
+        // hints listing every few minutes and just before a restart
+        // (nativelink-save-hints, tasks/main.yml), with the headroom divided
+        // back out, at the top of the cache volume. Missing or unreadable, it
+        // logs a warning and learns from scratch.
+        hints_file: "/data/{{ nativelink_hints_file }}",
+        // No snapshot_store, which would do this job but cannot here:
+        // NativeLink 1.10.2's filesystem store writes
         // the snapshot (key "historical_resource_sketch/knight") into a
         // subdirectory but indexes only top-level files at startup, so it
         // never reads it back (2026-12-18). The ladder's floor and the cold
@@ -205,6 +211,10 @@
         worker_api: {
           scheduler: "MAIN_SCHEDULER",
         },
+        // GET http://127.0.0.1:50061/admin/scheduler/MAIN_SCHEDULER/hints,
+        // which nativelink-save-hints reads. Loopback only, like the worker
+        // API: the admin API can also drain workers, so never on "public".
+        admin: {},
       },
     },
   ],

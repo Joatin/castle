@@ -1,0 +1,7 @@
+# Managed by Ansible (castle, roles/nativelink).
+[Unit]
+Description=Save NativeLink's learned action sizes for its next start
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/nativelink-save-hints

@@ -35,6 +35,9 @@
     - Dockerfile
     - compose.yaml
     - nativelink.json5
+    - nativelink-save-hints
+    - nativelink-save-hints.service
+    - nativelink-save-hints.timer
   register: nativelink_files
 
 - name: Copy the build context into the container when it differs
@@ -63,6 +66,43 @@
   ansible.builtin.command: >-
     incus exec {{ nativelink_container }} --
     chown 65534:65534 {{ nativelink_data_dir }}
+  changed_when: false
+
+- name: Install the hints saver and its timer in the container
+  ansible.builtin.shell: |
+    set -euo pipefail
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    changed=0
+    while read -r src dest mode; do
+      want="$(sha256sum "{{ nativelink_host_dir }}/$src" | cut -d' ' -f1)"
+      have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode "$mode" "{{ nativelink_host_dir }}/$src" "{{ nativelink_container }}$dest"
+        changed=1
+      fi
+    done <<'LIST'
+    nativelink-save-hints /usr/local/bin/nativelink-save-hints 0755
+    nativelink-save-hints.service /etc/systemd/system/nativelink-save-hints.service 0644
+    nativelink-save-hints.timer /etc/systemd/system/nativelink-save-hints.timer 0644
+    LIST
+    if [ "$changed" = 1 ]; then
+      incus exec {{ nativelink_container }} -- systemctl daemon-reload
+    fi
+    incus exec {{ nativelink_container }} -- systemctl enable --now nativelink-save-hints.timer >/dev/null 2>&1
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: nativelink_hints_saver
+  changed_when: "'changed=1' in nativelink_hints_saver.stdout"
+
+# Before a restart, so the next start seeds from what was learned up to now.
+# Fails harmlessly the first time, before the admin API exists.
+- name: Save the learned action sizes before a restart
+  ansible.builtin.command: >-
+    incus exec {{ nativelink_container }} -- /usr/local/bin/nativelink-save-hints
+  when: nativelink_push is changed and not ansible_check_mode
+  failed_when: false
   changed_when: false
 
 - name: Build the image and (re)start NativeLink when anything changed

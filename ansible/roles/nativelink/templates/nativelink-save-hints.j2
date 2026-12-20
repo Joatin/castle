@@ -1,0 +1,36 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/nativelink).
+# Saves what NativeLink's scheduler has learned about each kind of action, in
+# the hints-file shape, where its next start seeds from (hints_file).
+#
+# The listing reports what the scheduler RESERVES: the measured 95th
+# percentile plus headroom_percent, rounded up to a size class. Seeding takes
+# a hint as a measurement and adds the headroom again, so each restart would
+# lift every action by 20% and, from the smallest class, into the next one.
+# Dividing the headroom back out makes a round trip land on the same class.
+set -euo pipefail
+
+url="http://127.0.0.1:50061/admin/scheduler/MAIN_SCHEDULER/hints"
+out="{{ nativelink_data_dir }}/{{ nativelink_hints_file }}"
+
+tmp="$(mktemp "$out.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+
+curl -fsS --max-time 30 "$url" | jq '
+  (100 + .headroom_percent) as $d
+  | {hints: [.hints[]
+      | if (.memory_kb // 0) > 0 then .memory_kb = ((.memory_kb * 100 / $d) | floor) else . end
+      | if (.cpu_count // 0) > 0 then .cpu_count = ((.cpu_count * 100 / $d) | floor) else . end
+      | del(.source)]}' > "$tmp"
+
+rows="$(jq '.hints | length' "$tmp")"
+# Nothing learned yet (a start with no file): keep the file there is.
+if [ "$rows" -eq 0 ]; then
+  echo "No hints to save; kept $out"
+  exit 0
+fi
+
+# NativeLink runs as nobody and reads it at start.
+chmod 0644 "$tmp"
+mv -f "$tmp" "$out"
+echo "Saved $rows hints to $out"

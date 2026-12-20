@@ -72,3 +72,13 @@ nativelink_chrome_packages:
 
 # HOME for actions, as on the farm (infra/charts/rbe-worker values `worker.home`).
 nativelink_action_home: /home/worker
+
+# What the scheduler has learned about each action's memory, saved where the
+# next start reads it (historical_resource.hints_file). NativeLink 1.10.2's
+# own snapshot_store writes under a "historical_resource_sketch/" key, which a
+# filesystem store files in a subdirectory and never finds again, so a restart
+# forgot everything and re-learned by killing and retrying actions. This file
+# sits at the top of the cache volume, written from the admin API's hints
+# listing (loopback only) on a timer and just before every restart.
+nativelink_hints_file: scheduler-hints.json
+nativelink_hints_save_every: 10min

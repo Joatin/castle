@@ -1,0 +1,10 @@
+# Managed by Ansible (castle, roles/nativelink).
+[Unit]
+Description=Save NativeLink's learned action sizes every {{ nativelink_hints_save_every }}
+
+[Timer]
+OnBootSec={{ nativelink_hints_save_every }}
+OnUnitActiveSec={{ nativelink_hints_save_every }}
+
+[Install]
+WantedBy=timers.target
