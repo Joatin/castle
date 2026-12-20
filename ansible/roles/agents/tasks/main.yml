@@ -106,8 +106,10 @@
       expiry), save it there with mode 600 and run the playbook again.
   when: not agents_token_file.stat.exists
 
+# Once knight has its own GitHub App (roles/agent_access), the owner's token
+# stays out of the container: agent_access removes it and git and gh use the App.
 - name: Log the agent user in to GitHub
-  when: agents_token_file.stat.exists
+  when: agents_token_file.stat.exists and not (agent_access_github_client_id | default(''))
   block:
     - name: Is gh already logged in?
       ansible.builtin.command: >-

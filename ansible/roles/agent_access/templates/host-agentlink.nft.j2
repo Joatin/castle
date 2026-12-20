@@ -1,0 +1,18 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (castle, roles/agent_access). The host takes nothing from
+# the private agentlink bridge and routes nothing into or out of it: the
+# bridge carries the agents container to the minter and nowhere else. Bridged
+# traffic between the two (both sides agentlink) is untouched.
+table inet castle_agentlink
+delete table inet castle_agentlink
+table inet castle_agentlink {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    iifname "{{ agent_access_bridge }}" drop
+  }
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    iifname "{{ agent_access_bridge }}" oifname != "{{ agent_access_bridge }}" drop
+    oifname "{{ agent_access_bridge }}" iifname != "{{ agent_access_bridge }}" drop
+  }
+}

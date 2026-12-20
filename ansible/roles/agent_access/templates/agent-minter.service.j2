@@ -1,0 +1,21 @@
+# Managed by Ansible (castle, roles/agent_access).
+[Unit]
+Description=Mints short-lived production tokens for the agents container (Flowion ADR-0472)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=minter
+Group=minter
+ExecStart=/usr/bin/python3 /usr/local/lib/agent-minter/agent-minter.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/agent-minter
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

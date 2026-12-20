@@ -1,0 +1,12 @@
+# Managed by Ansible (castle, roles/agent_access).
+[Unit]
+Description=Drop the host's traffic from and through the agentlink bridge
+After=nftables.service incus.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=true
+ExecStart=/usr/sbin/nft -f /etc/castle/agentlink.nft
+
+[Install]
+WantedBy=multi-user.target

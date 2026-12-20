@@ -1,0 +1,9 @@
+# Managed by Ansible (castle, roles/agent_access). The private agentlink
+# bridge: an address and no gateway, so nothing is routed through it.
+[Match]
+Name=eth1
+
+[Network]
+Address={{ address }}/{{ agent_access_prefix }}
+LinkLocalAddressing=no
+IPv6AcceptRA=no

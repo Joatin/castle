@@ -152,3 +152,10 @@ nativelink_worker_platform_properties:
 # (CPUs 5 and 15), the core that also ran ~20 C hotter than its neighbours. The cap
 # takes the hottest boost off it for a little single-thread speed. 0 removes it.
 cpu_max_freq_mhz: 4900
+
+# knight's own GitHub App, flowion-knight (roles/agent_access). Here, not in the
+# role's defaults, because roles/agents reads them too: once the client id is
+# set, the agents stop logging in with the owner's token. Its private key goes
+# at ~/.config/castle/flowion-knight-app.pem on this Mac for one run, then away.
+agent_access_github_client_id: ""
+agent_access_github_installation_id: ""

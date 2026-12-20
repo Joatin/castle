@@ -1,0 +1,314 @@
+# Production access for the agents on knight (Flowion spec 311, ADR-0472):
+# a private bridge, the minter container on it, and the agents container's
+# side of it (its address on the bridge, kubectl and its kubeconfig, and git
+# and gh through knight's own GitHub App once that exists).
+
+# --- The private bridge -------------------------------------------------------
+
+- name: Make the private agentlink bridge (no NAT, no DHCP, no DNS)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if incus network show {{ agent_access_bridge }} >/dev/null 2>&1; then
+      echo changed=0
+    else
+      incus network create {{ agent_access_bridge }} \
+        ipv4.address={{ agent_access_bridge_address }} ipv4.nat=false ipv4.dhcp=false \
+        ipv6.address=none dns.mode=none
+      echo changed=1
+    fi
+  args:
+    executable: /bin/bash
+  register: agent_access_net
+  changed_when: "'changed=1' in agent_access_net.stdout"
+
+- name: Make castle's config directory on the host
+  ansible.builtin.file:
+    path: /etc/castle
+    state: directory
+    mode: "0755"
+
+- name: Write the host's firewall for the bridge
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - { src: host-agentlink.nft.j2, dest: /etc/castle/agentlink.nft }
+    - { src: castle-agentlink-firewall.service.j2, dest: /etc/systemd/system/castle-agentlink-firewall.service }
+  register: agent_access_host_fw
+
+- name: Load the host's firewall for the bridge
+  ansible.builtin.systemd:
+    name: castle-agentlink-firewall
+    enabled: true
+    state: "{{ 'restarted' if agent_access_host_fw is changed else 'started' }}"
+    daemon_reload: "{{ agent_access_host_fw is changed }}"
+
+# --- The minter container -----------------------------------------------------
+# Not in host_vars `containers`: that role gives every container SSH and the
+# admin key, and the minter has neither. It is managed with `incus exec` only.
+
+- name: Create the minter container
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if incus info {{ agent_access_minter_container }} >/dev/null 2>&1; then
+      echo changed=0
+    else
+      incus launch {{ incus_image }} {{ agent_access_minter_container }} \
+        --device root,size=4GiB \
+        --config limits.cpu=1 --config limits.memory=256MiB \
+        --config boot.autostart=true
+      echo changed=1
+    fi
+  args:
+    executable: /bin/bash
+  register: agent_access_minter_ct
+  changed_when: "'changed=1' in agent_access_minter_ct.stdout"
+
+# Both ends on the bridge with their addresses pinned and spoofing refused:
+# neither can claim the other's address or MAC.
+- name: Put the minter and the agents container on the bridge
+  ansible.builtin.shell: |
+    set -euo pipefail
+    want="network={{ agent_access_bridge }} ipv4.address={{ item.address }} security.ipv4_filtering=true security.mac_filtering=true"
+    have="$(incus config device get {{ item.ct }} eth1 ipv4.address 2>/dev/null || true)"
+    filt="$(incus config device get {{ item.ct }} eth1 security.ipv4_filtering 2>/dev/null || true)"
+    if [ "$have" = "{{ item.address }}" ] && [ "$filt" = "true" ]; then
+      echo changed=0; exit 0
+    fi
+    incus config device remove {{ item.ct }} eth1 >/dev/null 2>&1 || true
+    incus config device add {{ item.ct }} eth1 nic name=eth1 $want
+    echo changed=1
+  args:
+    executable: /bin/bash
+  loop:
+    - { ct: "{{ agent_access_minter_container }}", address: "{{ agent_access_minter_address }}" }
+    - { ct: "{{ agent_access_agents_container }}", address: "{{ agent_access_agents_address }}" }
+  loop_control:
+    label: "{{ item.ct }} {{ item.address }}"
+  register: agent_access_nics
+  changed_when: "'changed=1' in agent_access_nics.stdout"
+
+- name: Address eth1 inside both containers
+  ansible.builtin.shell: |
+    set -euo pipefail
+    f="$(mktemp)"; trap 'rm -f "$f"' EXIT
+    cat > "$f" <<'NET'
+    {{ lookup('ansible.builtin.template', 'eth1.network.j2', template_vars={'address': item.address}) }}
+    NET
+    want="$(sha256sum "$f" | cut -d' ' -f1)"
+    have="$(incus exec {{ item.ct }} -- sh -c 'sha256sum /etc/systemd/network/eth1.network 2>/dev/null | cut -d" " -f1' < /dev/null || true)"
+    if [ "$want" = "$have" ]; then echo changed=0; exit 0; fi
+    incus file push --mode 0644 "$f" "{{ item.ct }}/etc/systemd/network/eth1.network" < /dev/null
+    incus exec {{ item.ct }} -- networkctl reload < /dev/null
+    echo changed=1
+  args:
+    executable: /bin/bash
+  loop:
+    - { ct: "{{ agent_access_minter_container }}", address: "{{ agent_access_minter_address }}" }
+    - { ct: "{{ agent_access_agents_container }}", address: "{{ agent_access_agents_address }}" }
+  loop_control:
+    label: "{{ item.ct }} {{ item.address }}"
+  register: agent_access_eth1
+  changed_when: "'changed=1' in agent_access_eth1.stdout"
+
+- name: Install the minter's packages (and no SSH server)
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_minter_container }} -- sh -c
+    'until getent hosts deb.debian.org >/dev/null; do sleep 2; done;
+     apt-get update -q &&
+     DEBIAN_FRONTEND=noninteractive apt-get -y -q install python3 python3-cryptography nftables &&
+     DEBIAN_FRONTEND=noninteractive apt-get -y -q purge openssh-server &&
+     DEBIAN_FRONTEND=noninteractive apt-get -y -q full-upgrade'
+  register: agent_access_minter_pkgs
+  changed_when: "'0 upgraded, 0 newly installed, 0 to remove' not in agent_access_minter_pkgs.stdout"
+
+- name: Make the minter's user and its key directory
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_minter_container }} -- sh -c
+    'id minter >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin minter;
+     install -d -m 0700 -o minter -g minter /var/lib/agent-minter;
+     install -d -m 0755 /etc/agent-minter /usr/local/lib/agent-minter'
+  changed_when: false
+
+- name: Render the minter's files
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/var/lib/castle/agent-minter-{{ item }}"
+    mode: "0644"
+  loop:
+    - config.json
+    - agent-minter.service
+    - minter-nftables.conf
+
+- name: Copy the minter's program
+  ansible.builtin.copy:
+    src: agent-minter.py
+    dest: /var/lib/castle/agent-minter-agent-minter.py
+    mode: "0644"
+
+- name: Push the minter's files when they differ
+  ansible.builtin.shell: |
+    set -euo pipefail
+    changed=0
+    for entry in \
+      "agent-minter.py:/usr/local/lib/agent-minter/agent-minter.py:0644" \
+      "config.json:/etc/agent-minter/config.json:0644" \
+      "agent-minter.service:/etc/systemd/system/agent-minter.service:0644" \
+      "minter-nftables.conf:/etc/nftables.conf:0755"; do
+      IFS=: read -r src dest mode <<< "$entry"
+      want="$(sha256sum "/var/lib/castle/agent-minter-$src" | cut -d' ' -f1)"
+      have="$(incus exec {{ agent_access_minter_container }} -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode "$mode" "/var/lib/castle/agent-minter-$src" "{{ agent_access_minter_container }}$dest" < /dev/null
+        changed=1
+      fi
+    done
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agent_access_minter_files
+  changed_when: "'changed=1' in agent_access_minter_files.stdout"
+
+- name: Check whether the controller has the GitHub App's private key
+  ansible.builtin.stat:
+    path: "{{ agent_access_github_key_file }}"
+  delegate_to: localhost
+  become: false
+  register: agent_access_github_key
+
+# Only when the App is configured. Afterwards the owner deletes the file from
+# the Mac; the minter keeps its copy (mode 0600, owned by the service user).
+- name: Put the GitHub App's private key in the minter
+  ansible.builtin.shell: |
+    set -euo pipefail
+    incus exec {{ agent_access_minter_container }} -- sh -c \
+      'umask 077; cat > /var/lib/agent-minter/github-app.pem.new &&
+       chown minter:minter /var/lib/agent-minter/github-app.pem.new &&
+       if cmp -s /var/lib/agent-minter/github-app.pem.new /var/lib/agent-minter/github-app.pem; then
+         rm /var/lib/agent-minter/github-app.pem.new; echo changed=0;
+       else
+         mv /var/lib/agent-minter/github-app.pem.new /var/lib/agent-minter/github-app.pem; echo changed=1;
+       fi'
+  args:
+    executable: /bin/bash
+    stdin: "{{ lookup('ansible.builtin.file', agent_access_github_key_file) }}"
+  no_log: true
+  register: agent_access_github_key_push
+  changed_when: "'changed=1' in agent_access_github_key_push.stdout"
+  when:
+    - agent_access_github_client_id | length > 0
+    - agent_access_github_key.stat.exists
+
+- name: Start the minter's firewall and service
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_minter_container }} -- sh -c
+    'systemctl daemon-reload &&
+     systemctl enable --now nftables >/dev/null 2>&1 &&
+     {{ "systemctl restart nftables &&" if agent_access_minter_files is changed else "" }}
+     systemctl enable agent-minter >/dev/null 2>&1 &&
+     {{ "systemctl restart agent-minter" if (agent_access_minter_files is changed or agent_access_github_key_push is changed) else "systemctl start agent-minter" }}'
+  changed_when: agent_access_minter_files is changed or agent_access_github_key_push is changed
+
+# --- The agents container's side ---------------------------------------------
+
+- name: Name the minter in the agents container
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_agents_container }} -- sh -c
+    'line="{{ agent_access_minter_address }} {{ agent_access_minter_container }}";
+     grep -qxF "$line" /etc/hosts && echo present ||
+     { sed -i "/[[:space:]]{{ agent_access_minter_container }}$/d" /etc/hosts; echo "$line" >> /etc/hosts; echo added; }'
+  register: agent_access_hosts
+  changed_when: "'added' in agent_access_hosts.stdout"
+
+- name: Install kubectl {{ agent_access_kubectl_version }} in the agents container
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_agents_container }} -- sh -c
+    'if [ "$(sha256sum /usr/local/bin/kubectl 2>/dev/null | cut -d" " -f1)" = "{{ agent_access_kubectl_sha256 }}" ]; then echo present; exit 0; fi;
+     curl -fsSLo /tmp/kubectl https://dl.k8s.io/release/{{ agent_access_kubectl_version }}/bin/linux/amd64/kubectl &&
+     echo "{{ agent_access_kubectl_sha256 }}  /tmp/kubectl" | sha256sum -c - >/dev/null &&
+     install -m 0755 /tmp/kubectl /usr/local/bin/kubectl && rm /tmp/kubectl && echo installed'
+  register: agent_access_kubectl
+  changed_when: "'installed' in agent_access_kubectl.stdout"
+
+- name: Render the agents' kubeconfig and GitHub helpers
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/var/lib/castle/agent-access-{{ item }}"
+    mode: "0644"
+  loop:
+    - kubeconfig
+    - gh-wrapper
+    - git-credential-minter
+
+- name: Write the agent user's kubeconfig
+  ansible.builtin.shell: |
+    set -euo pipefail
+    home="$(incus exec {{ agent_access_agents_container }} -- getent passwd {{ agent_access_agents_user }} < /dev/null | cut -d: -f6)"
+    want="$(sha256sum /var/lib/castle/agent-access-kubeconfig | cut -d' ' -f1)"
+    have="$(incus exec {{ agent_access_agents_container }} -- sh -c "sha256sum $home/.kube/config 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+    if [ "$want" = "$have" ]; then echo changed=0; exit 0; fi
+    incus exec {{ agent_access_agents_container }} -- install -d -m 0700 -o {{ agent_access_agents_user }} -g {{ agent_access_agents_user }} "$home/.kube" < /dev/null
+    incus file push --mode 0600 --uid "$(incus exec {{ agent_access_agents_container }} -- id -u {{ agent_access_agents_user }} < /dev/null)" \
+      --gid "$(incus exec {{ agent_access_agents_container }} -- id -g {{ agent_access_agents_user }} < /dev/null)" \
+      /var/lib/castle/agent-access-kubeconfig "{{ agent_access_agents_container }}$home/.kube/config" < /dev/null
+    echo changed=1
+  args:
+    executable: /bin/bash
+  register: agent_access_kubeconfig
+  changed_when: "'changed=1' in agent_access_kubeconfig.stdout"
+
+# knight's own GitHub identity, once the App exists: git and gh fetch an
+# hour-long App token from the minter, and the owner's token leaves the
+# container. The owner then revokes it on GitHub; until then it still works
+# for whoever kept a copy.
+- name: Switch git and gh to knight's own GitHub App
+  when: agent_access_github_client_id | length > 0
+  ansible.builtin.shell: |
+    set -euo pipefail
+    ct={{ agent_access_agents_container }}
+    changed=0
+    for entry in "gh-wrapper:/usr/local/bin/gh" "git-credential-minter:/usr/local/bin/git-credential-minter"; do
+      IFS=: read -r src dest <<< "$entry"
+      want="$(sha256sum "/var/lib/castle/agent-access-$src" | cut -d' ' -f1)"
+      have="$(incus exec $ct -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode 0755 "/var/lib/castle/agent-access-$src" "$ct$dest" < /dev/null
+        changed=1
+      fi
+    done
+    out="$(incus exec $ct -- su - {{ agent_access_agents_user }} -c '
+      helper="$(git config --global --get-all credential.https://github.com.helper | tail -1 || true)"
+      if [ "$helper" != "/usr/local/bin/git-credential-minter" ]; then
+        git config --global --unset-all credential.https://github.com.helper || true
+        git config --global --add credential.https://github.com.helper ""
+        git config --global --add credential.https://github.com.helper /usr/local/bin/git-credential-minter
+        echo switched
+      fi
+      if [ -f ~/.config/gh/hosts.yml ]; then rm -f ~/.config/gh/hosts.yml; echo removed-owner-token; fi
+    ' < /dev/null)"
+    echo "$out"
+    case "$out" in *switched*|*removed*) changed=1 ;; esac
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agent_access_github
+  changed_when: "'changed=1' in agent_access_github.stdout"
+
+# --- What it looks like ------------------------------------------------------
+
+- name: Ask the minter for its health and public key, from the agents container
+  ansible.builtin.command: >-
+    incus exec {{ agent_access_agents_container }} -- sh -c
+    'curl -fsS --max-time 5 --retry 10 --retry-delay 1 --retry-connrefused http://{{ agent_access_minter_container }}:{{ agent_access_port }}/healthz &&
+     curl -fsS --max-time 5 http://{{ agent_access_minter_container }}:{{ agent_access_port }}/jwks'
+  register: agent_access_jwks
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: The minter's PUBLIC key, to commit in the flowion repo
+  ansible.builtin.debug:
+    msg:
+      - "Commit this identically as infra/terraform/knight-agent-jwks.json and infra/charts/backing/files/knight-agent-jwks.json:"
+      - "{{ agent_access_jwks.stdout_lines[1:] | join('') | from_json }}"
+  when: not ansible_check_mode

@@ -1,0 +1,29 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (castle, roles/agent_access). The minter answers the
+# agents container and nobody else, and reaches out only for DNS and HTTPS
+# (Google's token endpoints, GitHub's API). The clock is the host's.
+flush ruleset
+
+table inet minter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    # DHCP answers on the LAN side (eth0 takes its address from UniFi) and ping.
+    iifname "eth0" udp dport 68 accept
+    meta l4proto icmp accept
+    iifname "eth1" ip saddr {{ agent_access_agents_address }} tcp dport {{ agent_access_port }} accept
+  }
+  chain output {
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+    oifname "eth0" udp dport { 53, 67 } accept
+    meta l4proto icmp accept
+    oifname "eth0" tcp dport { 53, 443 } accept
+    oifname "eth1" ip daddr {{ agent_access_agents_address }} accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+}

@@ -142,6 +142,39 @@ claude remote-control --name knight --spawn worktree --capacity 6 --permission-m
 Then run the playbook again: it starts `claude-remote-control.service` and keeps it running.
 The login expires: `claude auth status --text` shows when (`Sign-in ends:`), and `/login` renews it.
 
+## Production access for the agents (Flowion ADR-0472)
+
+`roles/agent_access` gives the agents short-lived production tokens without a
+key they can read. The `agent` user is in the docker group, which is root in
+the agents container, so a key file there would protect nothing. The key lives
+in **agent-minter**, a small container of its own:
+
+- **No SSH, no Docker, no admin key.** It is not in `containers`; reach it with
+  `incus exec agent-minter -- ...` on knight. Its RSA key is made inside it on
+  first start (`/var/lib/agent-minter/key.pem`, 0600) and never leaves.
+- **Only the agents container can ask it.** Both are on `agentlink`, a private
+  bridge (10.77.0.0/29) with no NAT and no route out, their addresses pinned and
+  spoofing refused. The host drops everything from the bridge
+  (`/etc/castle/agentlink.nft`). The minter's own firewall admits 10.77.0.3 on
+  port 8080 and lets out only DNS, DHCP and HTTPS.
+- **What it serves:** `/google-token` (flowion-knight-agent, 1 h; kubectl's
+  kubeconfig asks for it), `/grafana-token` (1 h), `/github-token` (knight's own
+  App, once set up), `/jwks` (the public key) and `/healthz`. Its log
+  (`journalctl -u agent-minter`) has paths and outcomes, never a token.
+
+**Switching it on** is in the flowion repo: commit the public key the playbook
+prints (also `curl http://agent-minter:8080/jwks` from the agents container)
+identically as `infra/terraform/knight-agent-jwks.json` and
+`infra/charts/backing/files/knight-agent-jwks.json`. Deleting both revokes it.
+
+**knight's own GitHub identity:** create the `flowion-knight` App (Contents
+read and write, Actions read, Metadata read, nothing else; installed on
+flowion only), put its client id and installation id in `host_vars/knight.yml`
+and its private key at `~/.config/castle/flowion-knight-app.pem`, run the
+playbook, then delete that file and revoke the owner's token. From then on git
+and gh in the agents container use the App, and the owner's token is gone
+from the container.
+
 ## The build Mac (iOS for knight's agents)
 
 Knight's agents run everything Linux can; iOS work (simulator tests, device builds, the

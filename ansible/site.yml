@@ -28,6 +28,11 @@
   roles:
     - agents
 
+- name: Production access for the agents, through the agent-minter container (Flowion ADR-0472)
+  hosts: incus_hosts
+  roles:
+    - agent_access
+
 - name: GitHub Actions runner in the gha-flowion container
   hosts: incus_hosts
   roles:

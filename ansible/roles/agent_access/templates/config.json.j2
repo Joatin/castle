@@ -1,0 +1,15 @@
+{
+  "listen": "{{ agent_access_minter_address }}:{{ agent_access_port }}",
+  "key_path": "/var/lib/agent-minter/key.pem",
+  "github_key_path": "/var/lib/agent-minter/github-app.pem",
+  "issuer": "{{ agent_access_issuer }}",
+  "subject": "{{ agent_access_subject }}",
+  "google_audience": "{{ agent_access_google_audience }}",
+  "google_service_account": "{{ agent_access_google_service_account }}",
+  "grafana_audience": "{{ agent_access_grafana_audience }}",
+  "grafana_subject": "{{ agent_access_grafana_subject }}",
+  "grafana_email": "{{ agent_access_grafana_email }}",
+  "github_client_id": "{{ agent_access_github_client_id }}",
+  "github_installation_id": "{{ agent_access_github_installation_id }}",
+  "github_repository": "{{ agent_access_github_repository }}"
+}

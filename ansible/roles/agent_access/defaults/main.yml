@@ -1,0 +1,44 @@
+# Production access for the agents on knight (Flowion spec 311, ADR-0472,
+# infra/agent-access.md in the flowion repo). The agents get short-lived tokens
+# from agent-minter, a small container that holds the only key and that only
+# the agents container can reach, over the private agentlink bridge.
+
+# The private bridge: no NAT, no route anywhere, and the host drops what
+# arrives on it. Only the minter and the agents container are on it.
+agent_access_bridge: agentlink
+agent_access_bridge_address: 10.77.0.1/29
+agent_access_minter_address: 10.77.0.2
+agent_access_agents_address: 10.77.0.3
+agent_access_prefix: 29
+agent_access_port: 8080
+
+agent_access_minter_container: agent-minter
+agent_access_agents_container: agents
+agent_access_agents_user: agent
+
+# From the flowion repo's Terraform (infra/terraform/knight-agent.tf). None of
+# it is secret. The pool exists only once the minter's public key is committed
+# there; until then Google refuses every exchange.
+agent_access_issuer: https://knight-agent-minter.flowion.internal
+agent_access_subject: knight-agent-minter
+agent_access_google_audience: //iam.googleapis.com/projects/207539812842/locations/global/workloadIdentityPools/flowion-knight-agent/providers/minter
+agent_access_google_service_account: flowion-knight-agent@flowion-production.iam.gserviceaccount.com
+agent_access_cluster_endpoint: gke-8f63ee72178842d6b43a29dc285f3da6f309-888815038177.europe-north2-a.gke.goog
+agent_access_grafana_audience: https://grafana.flowion.io
+agent_access_grafana_subject: knight-agent
+agent_access_grafana_email: knight-agent@knight.flowion.internal
+
+# kubectl, pinned (the cluster runs 1.36.6, 2026-12-20). sha256 from
+# dl.k8s.io/release/v1.36.8/bin/linux/amd64/kubectl.sha256.
+agent_access_kubectl_version: v1.36.8
+agent_access_kubectl_sha256: ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+
+# knight's own GitHub identity: the flowion-knight App (Contents rw, Actions
+# read, Metadata read, installed on flowion only). Empty until the owner
+# creates it. Then: its client id and installation id here, and its private
+# key at agent_access_github_key_file on the Mac running Ansible, which this
+# role copies into the minter; delete it from the Mac afterwards. While the
+# client id is empty the agents keep pushing with the owner's token.
+agent_access_github_repository: flowion
+agent_access_github_owner: flowionab
+agent_access_github_key_file: "{{ lookup('env', 'HOME') }}/.config/castle/flowion-knight-app.pem"
