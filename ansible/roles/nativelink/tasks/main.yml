@@ -71,21 +71,21 @@
 - name: Install the hints saver and its timer in the container
   ansible.builtin.shell: |
     set -euo pipefail
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
     changed=0
-    while read -r src dest mode; do
+    # A plain list, not a `while read` over stdin: incus exec forwards stdin
+    # into the container and would swallow the rest of it (2026-12-20).
+    for entry in \
+      "nativelink-save-hints:/usr/local/bin/nativelink-save-hints:0755" \
+      "nativelink-save-hints.service:/etc/systemd/system/nativelink-save-hints.service:0644" \
+      "nativelink-save-hints.timer:/etc/systemd/system/nativelink-save-hints.timer:0644"; do
+      IFS=: read -r src dest mode <<< "$entry"
       want="$(sha256sum "{{ nativelink_host_dir }}/$src" | cut -d' ' -f1)"
-      have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" || true)"
+      have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
       if [ "$want" != "$have" ]; then
-        incus file push --mode "$mode" "{{ nativelink_host_dir }}/$src" "{{ nativelink_container }}$dest"
+        incus file push --mode "$mode" "{{ nativelink_host_dir }}/$src" "{{ nativelink_container }}$dest" < /dev/null
         changed=1
       fi
-    done <<'LIST'
-    nativelink-save-hints /usr/local/bin/nativelink-save-hints 0755
-    nativelink-save-hints.service /etc/systemd/system/nativelink-save-hints.service 0644
-    nativelink-save-hints.timer /etc/systemd/system/nativelink-save-hints.timer 0644
-    LIST
+    done
     if [ "$changed" = 1 ]; then
       incus exec {{ nativelink_container }} -- systemctl daemon-reload
     fi
@@ -96,12 +96,32 @@
   register: nativelink_hints_saver
   changed_when: "'changed=1' in nativelink_hints_saver.stdout"
 
+# NativeLink reads its config and binary only at start. A run that pushed new
+# ones and then failed before the restart below leaves the old ones running,
+# and the next run would see nothing to push: restart whenever the running
+# container is older than either file.
+- name: Find whether NativeLink runs an older config or binary than the one in place
+  ansible.builtin.shell: |
+    set -euo pipefail
+    incus exec {{ nativelink_container }} --cwd {{ nativelink_build_dir }} -- sh -c '
+      id="$(docker compose ps -q nativelink)"
+      [ -n "$id" ] || { echo stale; exit 0; }
+      started="$(date -d "$(docker inspect -f "{{ '{{' }}.State.StartedAt{{ '}}' }}" "$id")" +%s)"
+      newest="$(stat -c %Y nativelink.json5 nativelink | sort -n | tail -1)"
+      [ "$newest" -gt "$started" ] && echo stale || echo current
+    ' < /dev/null
+  args:
+    executable: /bin/bash
+  register: nativelink_running
+  changed_when: false
+  check_mode: false
+
 # Before a restart, so the next start seeds from what was learned up to now.
 # Fails harmlessly the first time, before the admin API exists.
 - name: Save the learned action sizes before a restart
   ansible.builtin.command: >-
     incus exec {{ nativelink_container }} -- /usr/local/bin/nativelink-save-hints
-  when: nativelink_push is changed and not ansible_check_mode
+  when: (nativelink_push is changed or 'stale' in nativelink_running.stdout) and not ansible_check_mode
   failed_when: false
   changed_when: false
 
@@ -109,7 +129,7 @@
   ansible.builtin.command: >-
     incus exec {{ nativelink_container }} --cwd {{ nativelink_build_dir }} --
     docker compose up -d --build --force-recreate --wait
-  when: nativelink_push is changed
+  when: nativelink_push is changed or 'stale' in nativelink_running.stdout
   changed_when: true
 
 - name: Make sure NativeLink is running
@@ -118,7 +138,7 @@
     docker compose up -d
   register: nativelink_up
   changed_when: "'Started' in nativelink_up.stderr or 'Created' in nativelink_up.stderr"
-  when: nativelink_push is not changed
+  when: not (nativelink_push is changed or 'stale' in nativelink_running.stdout)
 
 - name: Wait until NativeLink answers its health check
   ansible.builtin.command: >-
