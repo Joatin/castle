@@ -26,6 +26,13 @@ agents_packages:
 agents_bazelisk_version: "1.31.0"
 agents_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
 
+# yq (mikefarah), pinned to the version Flowion's CI installs (ci.yml, "Install
+# yq"): scripts/ci/bump-digest.sh and the deploy-services skill need it, and an
+# agent here had none (2026-12-20). sha256 of yq_linux_amd64 v4.54.1
+# (2026-09-29), from the release's asset digest on GitHub, read 2026-12-20.
+agents_yq_version: "4.54.1"
+agents_yq_sha256: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
+
 # Remote Control: the name knight has in the Claude app, and how many sessions
 # may run at once (each its own git worktree). Memory is the real limit:
 # agents has 12 GiB, about 2 GiB per session.

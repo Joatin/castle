@@ -34,6 +34,13 @@
     checksum: "sha256:{{ agents_bazelisk_sha256 }}"
     mode: "0755"
 
+- name: Download yq {{ agents_yq_version }}
+  ansible.builtin.get_url:
+    url: "https://github.com/mikefarah/yq/releases/download/v{{ agents_yq_version }}/yq_linux_amd64"
+    dest: "{{ agents_host_dir }}/yq"
+    checksum: "sha256:{{ agents_yq_sha256 }}"
+    mode: "0755"
+
 - name: Read the owner's Claude instructions on the controller
   ansible.builtin.set_fact:
     agents_owner_claude_md_content: "{{ lookup('ansible.builtin.file', agents_owner_claude_md, errors='ignore') | default('', true) }}"
@@ -50,7 +57,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: Copy bazelisk and the configuration into the container when they differ
+- name: Copy bazelisk, yq and the configuration into the container when they differ
   ansible.builtin.shell: |
     set -euo pipefail
     changed=0
@@ -65,6 +72,7 @@
       fi
     }
     push {{ agents_host_dir }}/bazelisk     /usr/local/bin/bazelisk                    root 0755
+    push {{ agents_host_dir }}/yq           /usr/local/bin/yq                          root 0755
     push {{ agents_host_dir }}/bazelrc      {{ agents_home }}/.bazelrc                 {{ agents_user }} 0644
     push {{ agents_host_dir }}/CLAUDE.md    {{ agents_home }}/.claude/CLAUDE.md        {{ agents_user }} 0644
     push {{ agents_host_dir }}/settings.json {{ agents_home }}/.claude/settings.json   {{ agents_user }} 0644
