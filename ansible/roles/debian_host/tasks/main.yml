@@ -165,6 +165,30 @@
       fs.inotify.max_user_instances = 8192
   notify: Reload sysctl
 
+# On 2026-12-20 knight panicked on a machine check (core 5, logical CPUs 5
+# and 15, did not answer the MCE broadcast) with kernel.panic = 0, which leaves
+# a panicked host hung until someone resets it. Reboot 10 s after a panic, and
+# record machine-check errors (corrected ones included) so a failing core shows
+# before it takes the host down: `ras-mc-ctl --errors`.
+- name: Reboot by itself after a kernel panic
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-panic.conf
+    mode: "0644"
+    content: |
+      kernel.panic = 10
+  notify: Reload sysctl
+
+- name: Record machine-check errors (rasdaemon)
+  ansible.builtin.apt:
+    name: rasdaemon
+    state: present
+
+- name: Keep rasdaemon running
+  ansible.builtin.service:
+    name: rasdaemon
+    state: started
+    enabled: true
+
 - name: Check disk health
   ansible.builtin.shell: |
     set -o pipefail
