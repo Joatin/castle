@@ -19,3 +19,10 @@ services:
         hard: 65536
     # Let running actions finish and their results upload before a restart.
     stop_grace_period: 2m
+    # Into the container's journal, where roles/rack_telemetry reads it and sends
+    # it to production's Loki (Flowion ADR-0471). Docker's default json-file
+    # driver kept it where nothing outside the container could see it.
+    logging:
+      driver: journald
+      options:
+        tag: nativelink

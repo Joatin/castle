@@ -37,3 +37,8 @@
   hosts: incus_hosts
   roles:
     - nebula
+
+- name: Push the rack's logs and metrics to production's telemetry door (Flowion ADR-0471)
+  hosts: incus_hosts
+  roles:
+    - rack_telemetry

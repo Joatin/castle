@@ -203,6 +203,31 @@ The role already does it; the mini is one inventory host (commented out in `inve
 Untested until the mini exists: automatic login, the no-door phone path, power settings and
 `absent`. The MacBook's variables keep it exactly as it runs today.
 
+## Telemetry (into production's Grafana)
+
+The rack watches itself from the cloud (Flowion ADR-0471): `roles/rack_telemetry`
+runs an OpenTelemetry collector on knight as root and pushes to
+`rack-telemetry.flowion.io`, a write-only door. Production never connects in.
+
+- **Sent:** host metrics, Incus's per-container metrics, the presence of
+  `nativelink` and `Runner.Listener` per container, the host's journal, and named
+  units of the containers' journals (`rack_telemetry_container_journals`).
+  Never `claude-remote-control`: what agents type stays here.
+- **Where to look:** Grafana, metrics `{deployment_environment="rack"}`, logs
+  `{deployment_environment="rack"}` (service names are `rack-knight`,
+  `rack-nativelink`, `rack-agents`, `rack-gha-flowion`). The door relabels
+  everything as the rack's, whatever the collector sends.
+- **The password** comes from Flowion's Secret Manager. Once, on this Mac:
+
+  ```bash
+  mkdir -p ~/.config/castle/rack-telemetry && gcloud secrets versions access latest --secret=RACK_TELEMETRY_PASSWORD --project=flowion-admin > ~/.config/castle/rack-telemetry/password && chmod 600 ~/.config/castle/rack-telemetry/password
+  ```
+
+  Without it the role does nothing and says so. Rotating it: Terraform replaces
+  the password, copy it again, run `site.yml`.
+- **An outage** of the door or the uplink queues to disk
+  (`/var/lib/rack-telemetry`) and is sent when it is back.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac

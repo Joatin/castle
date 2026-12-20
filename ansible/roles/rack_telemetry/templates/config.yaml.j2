@@ -1,0 +1,208 @@
+# Managed by Ansible (castle, roles/rack_telemetry). Flowion ADR-0471: the rack
+# pushes its logs and metrics to production's stack through one write-only door.
+# Production relabels everything it receives as the rack's
+# (deployment.environment=rack, service.name prefixed rack-), whatever this says,
+# and keeps only system.*, process.*, incus_* and rack.* metric families.
+
+extensions:
+  basicauth/door:
+    client_auth:
+      username: {{ rack_telemetry_user }}
+      password: ${env:RACK_TELEMETRY_PASSWORD}
+  # Journal cursors and the export queue survive a restart: after an outage of
+  # the door or the uplink, the backlog is sent, not dropped.
+  file_storage:
+    directory: {{ rack_telemetry_state_dir }}
+    create_directory: true
+
+receivers:
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.time: { enabled: false }
+          system.cpu.utilization: { enabled: true }
+      load: {}
+      memory:
+        metrics:
+          system.memory.utilization: { enabled: true }
+      filesystem:
+        include_fs_types: { fs_types: [ext4, btrfs, vfat], match_type: strict }
+        metrics:
+          system.filesystem.utilization: { enabled: true }
+      disk: {}
+      network: {}
+      paging: {}
+      processes: {}
+
+  # Presence of the processes that mean a service is up. One series per
+  # (container, name) after the processors below: pids and command lines are
+  # left out, so a restart does not mint a new series.
+  hostmetrics/processes:
+    collection_interval: 30s
+    scrapers:
+      process:
+        include:
+          names: {{ rack_telemetry_processes | to_json }}
+          match_type: strict
+        mute_process_all_errors: true
+        metrics:
+          process.cpu.time: { enabled: false }
+          process.memory.virtual: { enabled: false }
+          process.disk.io: { enabled: false }
+        resource_attributes:
+          process.pid: { enabled: false }
+          process.parent_pid: { enabled: false }
+          process.command: { enabled: false }
+          process.command_line: { enabled: false }
+          process.executable.path: { enabled: false }
+          process.owner: { enabled: false }
+          process.cgroup: { enabled: true }
+
+  prometheus/incus:
+    config:
+      scrape_configs:
+        - job_name: incus
+          scrape_interval: 30s
+          scheme: https
+          tls_config: { insecure_skip_verify: true }
+          metrics_path: /1.0/metrics
+          static_configs:
+            - targets: ["{{ rack_telemetry_incus_metrics_address }}"]
+
+  journald/{{ inventory_hostname }}:
+    directory: /var/log/journal
+    priority: info
+    start_at: end
+    storage: file_storage
+{% for name, units in rack_telemetry_container_journals.items() %}
+
+  journald/{{ name }}:
+    directory: /var/lib/incus/storage-pools/{{ incus_pool_name }}/containers/{{ name }}/rootfs/var/log/journal
+    units: {{ units | to_json }}
+    priority: info
+    start_at: end
+    storage: file_storage
+{% endfor %}
+
+processors:
+  # Which machine. The container pipelines below say which container.
+  resourcedetection:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
+  resource/{{ inventory_hostname }}:
+    attributes:
+      - { key: service.name, value: {{ inventory_hostname }}, action: upsert }
+      - { key: service.instance.id, value: {{ inventory_hostname }}, action: upsert }
+      - { key: host.name, value: {{ inventory_hostname }}, action: upsert }
+{% for name in rack_telemetry_container_journals %}
+  resource/{{ name }}:
+    attributes:
+      - { key: service.name, value: {{ name }}, action: upsert }
+      - { key: service.instance.id, value: {{ name }}, action: upsert }
+      - { key: host.name, value: {{ inventory_hostname }}, action: upsert }
+{% endfor %}
+
+  # A journal entry arrives as a map of every journal field. Keep the message as
+  # the body, the unit, the Docker container and the priority as attributes,
+  # and the priority as the severity; drop the rest (boot ids, cursors, cgroup
+  # paths), which is most of each entry's size.
+  transform/journal:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["unit"], log.body["_SYSTEMD_UNIT"]) where IsMap(log.body) and log.body["_SYSTEMD_UNIT"] != nil
+          - set(log.attributes["docker_container"], log.body["CONTAINER_NAME"]) where IsMap(log.body) and log.body["CONTAINER_NAME"] != nil
+          - set(log.attributes["identifier"], log.body["SYSLOG_IDENTIFIER"]) where IsMap(log.body) and log.body["SYSLOG_IDENTIFIER"] != nil
+          - set(log.attributes["priority"], log.body["PRIORITY"]) where IsMap(log.body) and log.body["PRIORITY"] != nil
+          - set(log.severity_number, 21) where log.attributes["priority"] == "0" or log.attributes["priority"] == "1" or log.attributes["priority"] == "2"
+          - set(log.severity_number, 17) where log.attributes["priority"] == "3"
+          - set(log.severity_number, 13) where log.attributes["priority"] == "4"
+          - set(log.severity_number, 10) where log.attributes["priority"] == "5"
+          - set(log.severity_number, 9) where log.attributes["priority"] == "6"
+          - set(log.severity_number, 5) where log.attributes["priority"] == "7"
+          - set(log.body, log.body["MESSAGE"]) where IsMap(log.body) and log.body["MESSAGE"] != nil
+
+  # Process presence: name the container from the cgroup (an Incus container's
+  # processes live under /lxc.payload.<name>/, read as 0::/lxc.payload.<name>/...; anything else is the host),
+  # then fold every process of one (container, name) into one resource and sum
+  # their memory, so the series is "this many bytes of nativelink in
+  # nativelink", there while it runs and gone when it does not.
+  transform/process_identity:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - set(resource.attributes["container"], "{{ inventory_hostname }}")
+          - set(resource.attributes["container"], resource.attributes["process.cgroup"]) where IsMatch(resource.attributes["process.cgroup"], "^(0::)?/lxc[.]payload[.]")
+          - replace_pattern(resource.attributes["container"], "^(?:0::)?/lxc[.]payload[.]([^/]+).*$", "$$1")
+          - delete_key(resource.attributes, "process.cgroup")
+  groupbyattrs/processes:
+    keys: [container, process.executable.name]
+  metricstransform/processes:
+    transforms:
+      - include: process.memory.usage
+        action: update
+        operations:
+          - action: aggregate_labels
+            label_set: []
+            aggregation_type: sum
+  transform/process_labels:
+    error_mode: ignore
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["container"], resource.attributes["container"])
+          - set(datapoint.attributes["process"], resource.attributes["process.executable.name"])
+
+  batch:
+    timeout: 30s
+    send_batch_size: 2000
+    send_batch_max_size: 4000
+
+exporters:
+  otlphttp/door:
+    endpoint: {{ rack_telemetry_endpoint }}
+    auth:
+      authenticator: basicauth/door
+    compression: gzip
+    sending_queue:
+      enabled: true
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+
+service:
+  extensions: [basicauth/door, file_storage]
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      level: none
+  pipelines:
+    metrics/host:
+      receivers: [hostmetrics]
+      processors: [resourcedetection, resource/{{ inventory_hostname }}, batch]
+      exporters: [otlphttp/door]
+    metrics/processes:
+      receivers: [hostmetrics/processes]
+      processors: [transform/process_identity, groupbyattrs/processes, metricstransform/processes, transform/process_labels, resource/{{ inventory_hostname }}, batch]
+      exporters: [otlphttp/door]
+    metrics/incus:
+      receivers: [prometheus/incus]
+      processors: [resource/{{ inventory_hostname }}, batch]
+      exporters: [otlphttp/door]
+    logs/{{ inventory_hostname }}:
+      receivers: [journald/{{ inventory_hostname }}]
+      processors: [resource/{{ inventory_hostname }}, transform/journal, batch]
+      exporters: [otlphttp/door]
+{% for name in rack_telemetry_container_journals %}
+    logs/{{ name }}:
+      receivers: [journald/{{ name }}]
+      processors: [resource/{{ name }}, transform/journal, batch]
+      exporters: [otlphttp/door]
+{% endfor %}

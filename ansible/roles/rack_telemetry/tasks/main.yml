@@ -1,0 +1,112 @@
+# The rack's telemetry (Flowion ADR-0471): an OpenTelemetry collector on this
+# host pushes logs and metrics to production's write-only door.
+
+- name: Read the door's password on the machine running Ansible
+  ansible.builtin.set_fact:
+    rack_telemetry_password: "{{ lookup('ansible.builtin.file', rack_telemetry_password_file, errors='ignore') | default('', true) | trim }}"
+  no_log: true
+
+- name: Say what is missing when there is no password yet
+  ansible.builtin.debug:
+    msg: >-
+      No password in {{ rack_telemetry_password_file }}, so the rack sends no
+      telemetry yet. Copy it from Secret Manager (roles/rack_telemetry/defaults)
+      and run this again.
+  when: rack_telemetry_password | length == 0
+
+- name: Install and run the collector
+  when: rack_telemetry_password | length > 0
+  block:
+    - name: Make the collector's directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode }}"
+        owner: root
+        group: root
+      loop:
+        - { path: "{{ rack_telemetry_dir }}", mode: "0700" }
+        - { path: "{{ rack_telemetry_state_dir }}", mode: "0700" }
+        - { path: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}", mode: "0755" }
+
+    - name: Download otelcol-contrib {{ rack_telemetry_version }}
+      ansible.builtin.get_url:
+        url: "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ rack_telemetry_version }}/otelcol-contrib_{{ rack_telemetry_version }}_linux_amd64.tar.gz"
+        dest: "{{ rack_telemetry_state_dir }}/otelcol-contrib_{{ rack_telemetry_version }}.tar.gz"
+        checksum: "sha256:{{ rack_telemetry_sha256 }}"
+        mode: "0600"
+
+    - name: Unpack the collector
+      ansible.builtin.unarchive:
+        src: "{{ rack_telemetry_state_dir }}/otelcol-contrib_{{ rack_telemetry_version }}.tar.gz"
+        dest: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}"
+        remote_src: true
+        include: [otelcol-contrib]
+        creates: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}/otelcol-contrib"
+      notify: Restart rack-telemetry
+
+    - name: Serve Incus's metrics on loopback, without client certificates
+      ansible.builtin.shell: |
+        set -euo pipefail
+        changed=0
+        if [ "$(incus config get core.metrics_address)" != "{{ rack_telemetry_incus_metrics_address }}" ]; then
+          incus config set core.metrics_address "{{ rack_telemetry_incus_metrics_address }}"
+          changed=1
+        fi
+        if [ "$(incus config get core.metrics_authentication)" != "false" ]; then
+          incus config set core.metrics_authentication false
+          changed=1
+        fi
+        echo "changed=$changed"
+      args:
+        executable: /bin/bash
+      register: rack_telemetry_incus
+      changed_when: "'changed=1' in rack_telemetry_incus.stdout"
+
+    - name: Find the journals the collector reads
+      ansible.builtin.stat:
+        path: "/var/lib/incus/storage-pools/{{ incus_pool_name }}/containers/{{ item }}/rootfs/var/log/journal"
+      loop: "{{ rack_telemetry_container_journals | list }}"
+      register: rack_telemetry_journals
+
+    - name: Stop when a container keeps no journal on disk
+      ansible.builtin.assert:
+        that: item.stat.isdir | default(false)
+        fail_msg: "{{ item.item }} has no persistent journal at {{ item.invocation.module_args.path }}"
+        quiet: true
+      loop: "{{ rack_telemetry_journals.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Render the collector's configuration
+      ansible.builtin.template:
+        src: config.yaml.j2
+        dest: "{{ rack_telemetry_dir }}/config.yaml"
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart rack-telemetry
+
+    - name: Write the door's password, root-only
+      ansible.builtin.template:
+        src: env.j2
+        dest: "{{ rack_telemetry_dir }}/env"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart rack-telemetry
+
+    - name: Install the service
+      ansible.builtin.template:
+        src: rack-telemetry.service.j2
+        dest: /etc/systemd/system/rack-telemetry.service
+        mode: "0644"
+      notify: Restart rack-telemetry
+
+    - name: Run the collector
+      ansible.builtin.systemd:
+        name: rack-telemetry
+        enabled: true
+        state: started
+        daemon_reload: true

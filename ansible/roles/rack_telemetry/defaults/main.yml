@@ -1,0 +1,52 @@
+# The rack's telemetry, pushed to production's stack (Flowion ADR-0471): one
+# OpenTelemetry collector on each Incus host, as root, sending OTLP/HTTP to the
+# write-only door with basic auth. Production never connects to the rack.
+
+# The collector, pinned. Same version as production's otel-collector, so one
+# config language. sha256 of otelcol-contrib_0.132.0_linux_amd64.tar.gz, from
+# the release's asset digest on GitHub, read 2026-12-20.
+rack_telemetry_version: "0.132.0"
+rack_telemetry_sha256: 900592d6366e1aad709193b358db31424a285eb6aaaebd57f0515d8cebe9e25e
+
+# The door (Flowion infra/charts/rack-telemetry-ingress) and its one user.
+rack_telemetry_endpoint: https://rack-telemetry.flowion.io
+rack_telemetry_user: rack
+
+# The password, on the machine running Ansible. Flowion's Terraform generates
+# it into Secret Manager (RACK_TELEMETRY_PASSWORD); copy it here once with
+#   gcloud secrets versions access latest --secret=RACK_TELEMETRY_PASSWORD \
+#     --project=flowion-admin > ~/.config/castle/rack-telemetry/password
+# Without the file this role says so and does nothing else.
+rack_telemetry_password_file: "{{ lookup('env', 'HOME') }}/.config/castle/rack-telemetry/password"
+
+rack_telemetry_dir: /etc/rack-telemetry
+rack_telemetry_state_dir: /var/lib/rack-telemetry
+
+# Incus's own per-instance metrics (CPU, memory, disk, network per container),
+# on loopback only, without client certificates: nothing but this host reaches
+# 127.0.0.1.
+rack_telemetry_incus_metrics_address: "127.0.0.1:8444"
+
+# Which journals go out, per container, and which units of each. An allowlist:
+# what agents type stays on the rack (ADR-0471), so claude-remote-control is
+# never listed. The host's own journal goes whole (kernel, sshd, Incus, castle's
+# units): it holds no agent sessions.
+rack_telemetry_container_journals:
+  nativelink:
+    # docker.service carries NativeLink's own lines: its compose logs to journald.
+    - docker.service
+    - ssh.service
+  agents:
+    # The build Mac's tunnel and the agents' git/ssh traffic land in ssh.service.
+    - ssh.service
+    - docker.service
+  gha-flowion:
+    - actions.runner.flowionab-flowion.knight.service
+    - ssh.service
+    - docker.service
+
+# Processes whose presence says a service is up, counted per container (from
+# their cgroup) by name. The host sees every container's processes: one kernel.
+rack_telemetry_processes:
+  - nativelink
+  - Runner.Listener

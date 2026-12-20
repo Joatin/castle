@@ -1,0 +1,19 @@
+# Managed by Ansible (castle, roles/rack_telemetry).
+[Unit]
+Description=Push this host's logs and metrics to production's telemetry door (Flowion ADR-0471)
+Wants=network-online.target
+After=network-online.target incus.service
+
+[Service]
+# Root: the containers' journals sit in the Incus pool under shifted ids, and
+# Incus's metrics and every container's /proc are the host's to read.
+EnvironmentFile={{ rack_telemetry_dir }}/env
+ExecStart=/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}/otelcol-contrib --config={{ rack_telemetry_dir }}/config.yaml
+Restart=always
+RestartSec=10
+# A collector stuck behind a dead uplink queues to disk, not to memory.
+MemoryMax=512M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
