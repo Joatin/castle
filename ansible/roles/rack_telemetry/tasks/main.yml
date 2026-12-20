@@ -63,6 +63,28 @@
       register: rack_telemetry_incus
       changed_when: "'changed=1' in rack_telemetry_incus.stdout"
 
+    # NativeLink's metrics (roles/nativelink sends them to 127.0.0.1 inside its
+    # container). bind=instance listens inside the container and dials from the
+    # host, so both ends stay on loopback: nothing on the LAN can write into
+    # the collector, and the macvlan wall between host and container is moot.
+    - name: Carry NativeLink's metrics from its container to the collector
+      ansible.builtin.shell: |
+        set -euo pipefail
+        ct={{ rack_telemetry_nativelink_container }}
+        addr="tcp:127.0.0.1:{{ nativelink_otlp_metrics_port }}"
+        if [ "$(incus config device get "$ct" otlp-metrics listen 2>/dev/null || true)" = "$addr" ] \
+           && [ "$(incus config device get "$ct" otlp-metrics connect 2>/dev/null || true)" = "$addr" ]; then
+          echo "changed=0"
+          exit 0
+        fi
+        incus config device remove "$ct" otlp-metrics >/dev/null 2>&1 || true
+        incus config device add "$ct" otlp-metrics proxy bind=instance listen="$addr" connect="$addr"
+        echo "changed=1"
+      args:
+        executable: /bin/bash
+      register: rack_telemetry_otlp_proxy
+      changed_when: "'changed=1' in rack_telemetry_otlp_proxy.stdout"
+
     - name: Find the journals the collector reads
       ansible.builtin.stat:
         path: "/var/lib/incus/storage-pools/{{ incus_pool_name }}/containers/{{ item }}/rootfs/var/log/journal"

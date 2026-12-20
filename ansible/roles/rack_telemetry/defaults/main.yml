@@ -50,3 +50,7 @@ rack_telemetry_container_journals:
 rack_telemetry_processes:
   - nativelink
   - Runner.Listener
+
+# The container whose NativeLink sends OTLP metrics, on 127.0.0.1 at
+# nativelink_otlp_metrics_port (host_vars), through an Incus proxy device.
+rack_telemetry_nativelink_container: nativelink

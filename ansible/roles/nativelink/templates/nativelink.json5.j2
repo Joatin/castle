@@ -49,13 +49,30 @@
     },
     {
       // The CAS evicts least-recently-used blobs when it is full, which can
-      // leave an action-cache entry pointing at outputs that are gone. This
-      // store reads such an entry as a MISS, so the action runs again instead
-      // of Bazel being told its outputs exist and then failing to fetch them.
+      // leave an action-cache entry pointing at outputs that are gone. The
+      // completeness check reads such an entry as a MISS, so the action runs
+      // again instead of Bazel being told its outputs exist and then failing
+      // to fetch them.
+      //
+      // COUNTED, as on Flowion's farm. Every Bazel client asks the action
+      // cache before it executes anything, so this store's read hits and
+      // misses ARE the rack's cache hit ratio (cache.operations, cache_type
+      // "ac"; in production rack_nativelink_cache_operations_total). Only
+      // here: the CAS is not wrapped, because the completeness check reads it
+      // on every AC lookup and would count those too, and the worker needs its
+      // CAS fast store to be a bare filesystem store. The check sits INLINE,
+      // not behind a ref_store: cache_metrics asks its backend for
+      // inner_store() while it is built, before any ref_store resolves (seen
+      // on the farm, 2026-12-03).
       name: "AC_MAIN_STORE",
-      completeness_checking: {
-        backend: { ref_store: { name: "AC_RAW_STORE" } },
-        cas_store: { ref_store: { name: "CAS_MAIN_STORE" } },
+      cache_metrics: {
+        cache_type: "ac",
+        backend: {
+          completeness_checking: {
+            backend: { ref_store: { name: "AC_RAW_STORE" } },
+            cas_store: { ref_store: { name: "CAS_MAIN_STORE" } },
+          },
+        },
       },
     },
   ],

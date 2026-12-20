@@ -96,6 +96,13 @@ nativelink_sha256: b3b3905d0b08ae0d1886ad0802fc7330878da4fb4d8c3c4fc9fae899bd555
 # Bazel's --remote_instance_name. "main", like Flowion's farm, so the same
 # rbe configs work against either.
 nativelink_instance_name: main
+# Where NativeLink sends its OTLP metrics: 127.0.0.1 inside the nativelink
+# container, which an Incus proxy device (roles/rack_telemetry) carries to the
+# host's collector on 127.0.0.1 of the same port. The host cannot reach a
+# macvlan container's address, nor it the host's, so loopback on both sides is
+# the one path. Not 4317: NativeLink's log and trace exporters always dial
+# localhost:4317, and nothing may answer them there.
+nativelink_otlp_metrics_port: 4327
 # How much of the Kingston (894 GiB) each store may fill before it evicts the
 # least recently used entries. The rest is room for the worker's action
 # directories (executables are copied there, not hard-linked) and for btrfs.

@@ -9,6 +9,13 @@ services:
     # The nativelink Incus container's own network: Bazel reaches port 50051 on
     # its LAN address, and the worker API stays on 127.0.0.1 inside it.
     network_mode: host
+    environment:
+      # METRICS ONLY, by the per-signal variable (as Flowion's farm,
+      # infra/charts/nativelink). NativeLink builds its log, trace and metric
+      # exporters whatever is set; the per-signal variable moves only metrics,
+      # and logs and traces keep dialling localhost:4317, where nothing listens.
+      # Never set NL_OTEL_ENDPOINT: it sends all three signals.
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://127.0.0.1:{{ nativelink_otlp_metrics_port }}"
     volumes:
       # The whole Kingston: CAS, action cache, the worker's action directories.
       - {{ nativelink_data_dir }}:/data

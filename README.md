@@ -211,8 +211,11 @@ runs an OpenTelemetry collector on knight as root and pushes to
 
 - **Sent:** host metrics, Incus's per-container metrics, the presence of
   `nativelink` and `Runner.Listener` per container, the host's journal, and named
-  units of the containers' journals (`rack_telemetry_container_journals`).
-  Never `claude-remote-control`: what agents type stays here.
+  units of the containers' journals (`rack_telemetry_container_journals`), and a
+  few of NativeLink's own metrics: the action cache's hits and misses, the queue,
+  and actions by stage and result, as `rack_nativelink_*` (NativeLink pushes them
+  to `127.0.0.1:4327` in its container; an Incus proxy device carries them to the
+  collector). Never `claude-remote-control`: what agents type stays here.
 - **Where to look:** Grafana, metrics `{deployment_environment="rack"}`, logs
   `{deployment_environment="rack"}` (service names are `rack-knight`,
   `rack-nativelink`, `rack-agents`, `rack-gha-flowion`). The door relabels

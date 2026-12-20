@@ -71,6 +71,13 @@ receivers:
           static_configs:
             - targets: ["{{ rack_telemetry_incus_metrics_address }}"]
 
+  # NativeLink's own metrics, pushed by NativeLink over OTLP gRPC. Loopback only:
+  # the Incus proxy device in its container is the one way in (tasks/main.yml).
+  otlp/nativelink:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:{{ nativelink_otlp_metrics_port }}
+
   journald/{{ inventory_hostname }}:
     directory: /var/log/journal
     priority: info
@@ -158,6 +165,34 @@ processors:
           - set(datapoint.attributes["container"], resource.attributes["container"])
           - set(datapoint.attributes["process"], resource.attributes["process.executable.name"])
 
+  # NativeLink 1.10.2 emits some 70 instruments. Keep the few that say whether
+  # the rack speeds CI up and whether it keeps up: the action cache's hits and
+  # misses (cache.*, counted only on AC_MAIN_STORE), the queue (depth, oldest
+  # age) and actions by stage and result. An allowlist, so a NativeLink upgrade
+  # cannot widen what crosses the door.
+  filter/nativelink:
+    error_mode: ignore
+    metrics:
+      metric:
+        - not IsMatch(metric.name, "^(cache[.](operations|io)|scheduler[.]queue[.](depth|oldest_age)|execution[.](active|completed)[.]count)$")
+
+  # Under rack.*: production keeps only system.*, process.*, incus_* and rack.*
+  # from the door, and a bare cache.operations would reach it named like the
+  # GKE farm's nativelink_cache_operations_total and be summed into the farm's
+  # own rules. As rack.nativelink.* it lands as rack_nativelink_*, apart.
+  transform/nativelink:
+    error_mode: ignore
+    metric_statements:
+      - context: metric
+        statements:
+          - set(metric.name, Concat(["rack.nativelink", metric.name], "."))
+
+  resource/nativelink_metrics:
+    attributes:
+      - { key: service.name, value: nativelink, action: upsert }
+      - { key: service.instance.id, value: {{ rack_telemetry_nativelink_container }}, action: upsert }
+      - { key: host.name, value: {{ inventory_hostname }}, action: upsert }
+
   batch:
     timeout: 30s
     send_batch_size: 2000
@@ -199,6 +234,10 @@ service:
     metrics/incus:
       receivers: [prometheus/incus]
       processors: [resource/{{ inventory_hostname }}, batch]
+      exporters: [otlphttp/door]
+    metrics/nativelink:
+      receivers: [otlp/nativelink]
+      processors: [filter/nativelink, transform/nativelink, resource/nativelink_metrics, batch]
       exporters: [otlphttp/door]
     logs/{{ inventory_hostname }}:
       receivers: [journald/{{ inventory_hostname }}]
