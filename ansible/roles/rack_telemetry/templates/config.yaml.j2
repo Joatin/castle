@@ -172,6 +172,10 @@ exporters:
     sending_queue:
       enabled: true
       storage: file_storage
+      # The door allows 4 concurrent requests per client (limit-connections,
+      # counted per HTTP/2 stream). The default 10 senders tripped it with 503s
+      # on the first backlog (2026-12-20); 2 stays under it during a catch-up.
+      num_consumers: 2
     retry_on_failure:
       enabled: true
       max_elapsed_time: 0
