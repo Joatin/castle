@@ -157,5 +157,5 @@ cpu_max_freq_mhz: 4900
 # role's defaults, because roles/agents reads them too: once the client id is
 # set, the agents stop logging in with the owner's token. Its private key goes
 # at ~/.config/castle/flowion-knight-app.pem on this Mac for one run, then away.
-agent_access_github_client_id: ""
-agent_access_github_installation_id: ""
+agent_access_github_client_id: Iv23liW4q80zLla10ZyD
+agent_access_github_installation_id: "195411546"
