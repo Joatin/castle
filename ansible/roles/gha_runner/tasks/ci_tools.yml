@@ -34,15 +34,31 @@
         # lock until it too was cancelled (2026-12-21, 33 minutes). A runner runs
         # one job at a time, so any Bazel client alive now is a leftover. After a
         # clean job none is, and the server stays warm for the next one.
+        #
+        # The client can also be gone while the server still runs its command:
+        # on 2026-12-21 a cancelled job's command sat in the server for 13 hours
+        # waiting on NativeLink, and every later job queued behind it. The server
+        # logs "Starting command <id>" and "Finished command <id>", so a command
+        # started and never finished, with no job running, is a leftover too.
         u="$(id -u)"
         left="$(pgrep -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' || true)"
-        [ -z "$left" ] && exit 0
-        echo "ci-job-started: stopping Bazel left by a cancelled job (pids: $(echo "$left" | tr "\n" " "))"
-        pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
-        sleep 3
-        pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
-        # The server may still be running the orphaned command; this job pays one
-        # cold analysis instead of waiting on its lock.
+        open=0
+        for log in "$HOME"/.cache/bazel/_bazel_runner/*/java.log; do
+          [ -r "$log" ] || continue
+          n="$(awk '/registerCommand\] Starting command/ {s[$(NF-3)]=1}
+                    /RunningCommand.close\] Finished command/ {delete s[$(NF-3)]}
+                    END {n=0; for (k in s) n++; print n}' "$log")"
+          open=$((open + n))
+        done
+        [ -z "$left" ] && [ "$open" -eq 0 ] && exit 0
+        echo "ci-job-started: stopping Bazel left by a cancelled job (clients: $(echo "$left" | tr "\n" " "); server commands still open: $open)"
+        if [ -n "$left" ]; then
+          pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+          sleep 3
+          pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+        fi
+        # The server is running the orphaned command; this job pays one cold
+        # analysis instead of waiting on its lock.
         pkill -TERM -u "$u" -f '^bazel[(]' 2>/dev/null
         sleep 3
         pkill -KILL -u "$u" -f '^bazel[(]' 2>/dev/null
