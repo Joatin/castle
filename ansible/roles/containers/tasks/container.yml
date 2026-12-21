@@ -107,6 +107,19 @@
   register: ct_packages
   changed_when: "'0 upgraded, 0 newly installed' not in ct_packages.stdout"
 
+# Debian 13 mounts /tmp as tmpfs, so every file there is RAM the container's
+# memory limit counts and the kernel cannot reclaim. In agents it held 3.6 GB
+# of Claude Code scratch files (2026-12-21), the container was OOM-killed once
+# at its limit, and a build burst took the host to 26 GB used. Masked, /tmp is
+# the container's disk from its next start; a running /tmp stays as it is.
+- name: "Keep /tmp on disk in {{ ct.name }}"
+  ansible.builtin.command: >-
+    incus exec {{ ct.name }} -- sh -c
+    'if [ "$(systemctl is-enabled tmp.mount 2>/dev/null)" = masked ]; then echo masked;
+     else systemctl mask tmp.mount >/dev/null && echo changed; fi'
+  register: ct_tmp
+  changed_when: "'changed' in ct_tmp.stdout"
+
 - name: "Install the admin SSH key in {{ ct.name }}"
   ansible.builtin.shell: |
     set -o pipefail

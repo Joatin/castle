@@ -37,7 +37,15 @@ containers:
     # Highest CPU priority (Incus's default, 10): when cores are contended,
     # the build actions come first.
     cpu_priority: 10
-    memory: 14GiB
+    # 16 GiB since 2026-12-21, from 14. The builds were what memory bound:
+    # NativeLink reserves a whole-class action (14 GiB, which every Rust
+    # compile it has not measured by target falls back to) and ran it alone.
+    # With 15 GiB advertised (below) a small action fits beside it. The 2 GiB
+    # came from no one's measured use: agents was OOM-killed once at 12 GiB and
+    # stalled ~50 min on memory in 30 h, gha-flowion's Bazel heap is 50% of its
+    # own limit (ci.yml), and the host peaked at 26 GB used in a burst
+    # (00:29Z), so this is the room that was left, not excess taken from anyone.
+    memory: 16GiB
     disk: 32GiB
     docker: true
     # No size: the cache may use the whole Kingston.
@@ -109,7 +117,7 @@ nativelink_otlp_metrics_port: 4327
 nativelink_cas_max_bytes: 700000000000
 nativelink_ac_max_bytes: 20000000000
 # Actions running at once. The scheduler (historical_resource) still reserves
-# each action's measured memory against the worker's 14 GiB, so memory guards
+# each action's measured memory against the worker's 15 GiB, so memory guards
 # against the OOM killer; this caps the count. It was 16, and 16 is what bound:
 # in the first burst seen in production (2026-12-20 ~19:46Z) 16 ran and 12
 # queued for up to 3 minutes while the CPU was ~67% busy and host memory ~40-65%
@@ -134,18 +142,21 @@ nativelink_size_classes:
   - { name: medium, memory_kb: 2097152 }   # 2 GiB
   - { name: large,  memory_kb: 4194304 }   # 4 GiB
   - { name: xlarge, memory_kb: 8388608 }   # 8 GiB
-  - { name: whole,  memory_kb: 14680064 }  # the whole worker
+  - { name: whole,  memory_kb: 14680064 }  # 14 GiB, 1 GiB under the worker's budget
 # Longest an action may run: Bazel's "eternal" test timeout.
 nativelink_max_action_timeout_s: 3600
-# What the worker advertises. Keep in step with nativelink's limits above.
+# What the worker advertises. 1 GiB under nativelink's memory limit above:
+# the NativeLink process itself holds ~0.9 GB (2026-12-21), and the actions'
+# budget must not count it. Keep the whole class at 14 GiB, under this budget,
+# so a whole-class action leaves room for others instead of growing with it.
 # cpu_count is in MILLICORES: the historical_resource scheduler learns CPU as
 # cpu_time * 1000 / wall_time and has no conversion, so a worker advertising
 # whole cores ("16") can never satisfy a learned 1185 and the queue stalls
 # for good (seen 2026-12-18: 200 queued, 0 running for 72 minutes).
 nativelink_worker_platform_properties:
   cpu_count: "16000"
-  # 14 GiB in KiB.
-  memory_kb: "14680064"
+  # 15 GiB in KiB.
+  memory_kb: "15728640"
 
 # The 10900K's top boost (5.3 GHz, Thermal Velocity Boost) is capped at 4.9 GHz
 # (the owner's choice, 2026-12-20): knight panicked on a machine check from core 5

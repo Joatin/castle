@@ -85,7 +85,8 @@
       // 95th percentile per target and action type and reserves that plus
       // headroom as memory_kb and cpu_count. Those are "minimum" properties,
       // which the worker's budget counts down while an action runs, so the
-      // worker's 14 GiB decides how many run at once, not a fixed count.
+      // worker's memory budget (nativelink_worker_platform_properties)
+      // decides how many run at once, not a fixed count.
       // Nothing changes in Bazel's requests, so no cache key changes.
       name: "MAIN_SCHEDULER",
       historical_resource: {
