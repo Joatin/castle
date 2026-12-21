@@ -25,7 +25,7 @@
         common --repo_contents_cache={{ gha_runner_home }}/.cache/bazel-repo-contents
     # ACTIONS_RUNNER_HOOK_JOB_STARTED (gha_runner_env): runs as the runner's
     # user before every job, and its output is the job's "Set up runner" log.
-    - name: ci-job-started
+    - name: ci-job-started.sh
       content: |
         #!/bin/sh
         # Before each job (castle gha_runner): stop Bazel left by a cancelled job.
@@ -73,7 +73,7 @@
     push {{ gha_runner_host_dir }}/bazelisk /usr/local/bin/bazelisk 0755 || true
     incus exec "$c" -- ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
     push {{ gha_runner_host_dir }}/bazel.bazelrc /etc/bazel.bazelrc 0644 || true
-    push {{ gha_runner_host_dir }}/ci-job-started /usr/local/bin/ci-job-started 0755 || true
+    push {{ gha_runner_host_dir }}/ci-job-started.sh /usr/local/bin/ci-job-started.sh 0755 || true
     if push {{ gha_runner_host_dir }}/runner.env {{ gha_runner_dir }}/.env 0644; then
       incus exec "$c" -- chown {{ gha_runner_user }}:{{ gha_runner_user }} {{ gha_runner_dir }}/.env
       env_changed=1

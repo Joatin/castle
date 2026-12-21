@@ -46,4 +46,4 @@ gha_runner_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e6
 gha_runner_env:
   FLOWION_RACK: knight
   # Stops Bazel left by a cancelled job before each job (tasks/ci_tools.yml).
-  ACTIONS_RUNNER_HOOK_JOB_STARTED: /usr/local/bin/ci-job-started
+  ACTIONS_RUNNER_HOOK_JOB_STARTED: /usr/local/bin/ci-job-started.sh  # the runner refuses a hook not ending .sh
