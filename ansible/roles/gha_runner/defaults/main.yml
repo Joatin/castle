@@ -45,3 +45,5 @@ gha_runner_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e6
 # on the rack's NativeLink (--config=knight-ci) when this is set.
 gha_runner_env:
   FLOWION_RACK: knight
+  # Stops Bazel left by a cancelled job before each job (tasks/ci_tools.yml).
+  ACTIONS_RUNNER_HOOK_JOB_STARTED: /usr/local/bin/ci-job-started

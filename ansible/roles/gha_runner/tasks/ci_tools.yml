@@ -23,6 +23,30 @@
         # own disk, where GKE's pods share a bucket (services/ci-runner).
         common --repository_cache={{ gha_runner_home }}/.cache/bazel-repository-cache
         common --repo_contents_cache={{ gha_runner_home }}/.cache/bazel-repo-contents
+    # ACTIONS_RUNNER_HOOK_JOB_STARTED (gha_runner_env): runs as the runner's
+    # user before every job, and its output is the job's "Set up runner" log.
+    - name: ci-job-started
+      content: |
+        #!/bin/sh
+        # Before each job (castle gha_runner): stop Bazel left by a cancelled job.
+        # Cancelling a run kills its step, but the Bazel client and the command it
+        # started on the server live on, and the next job waited on that command's
+        # lock until it too was cancelled (2026-12-21, 33 minutes). A runner runs
+        # one job at a time, so any Bazel client alive now is a leftover. After a
+        # clean job none is, and the server stays warm for the next one.
+        u="$(id -u)"
+        left="$(pgrep -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' || true)"
+        [ -z "$left" ] && exit 0
+        echo "ci-job-started: stopping Bazel left by a cancelled job (pids: $(echo "$left" | tr "\n" " "))"
+        pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+        sleep 3
+        pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+        # The server may still be running the orphaned command; this job pays one
+        # cold analysis instead of waiting on its lock.
+        pkill -TERM -u "$u" -f '^bazel[(]' 2>/dev/null
+        sleep 3
+        pkill -KILL -u "$u" -f '^bazel[(]' 2>/dev/null
+        exit 0
     - name: runner.env
       content: |
         {% for k, v in gha_runner_env.items() %}
@@ -49,6 +73,7 @@
     push {{ gha_runner_host_dir }}/bazelisk /usr/local/bin/bazelisk 0755 || true
     incus exec "$c" -- ln -sf /usr/local/bin/bazelisk /usr/local/bin/bazel
     push {{ gha_runner_host_dir }}/bazel.bazelrc /etc/bazel.bazelrc 0644 || true
+    push {{ gha_runner_host_dir }}/ci-job-started /usr/local/bin/ci-job-started 0755 || true
     if push {{ gha_runner_host_dir }}/runner.env {{ gha_runner_dir }}/.env 0644; then
       incus exec "$c" -- chown {{ gha_runner_user }}:{{ gha_runner_user }} {{ gha_runner_dir }}/.env
       env_changed=1
