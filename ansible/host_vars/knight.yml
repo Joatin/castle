@@ -73,6 +73,18 @@ containers:
     disk: 64GiB
     docker: true
 
+  - name: gha-flowion-2
+    # The second CI runner (2026-12-21), the same as gha-flowion: CI builds
+    # every branch and pull request now, so one runner made main's deploys
+    # wait behind branch builds. Both take any job (one label). Its own
+    # container, not a second runner beside the first: ci.yml sizes Bazel's
+    # heap at 50% of the container, so two in one 8 GiB would not fit.
+    # gha-flowion peaked at 3.4 GB held (2026-12-21); 8 GiB is a ceiling.
+    cpu: 4
+    memory: 8GiB
+    disk: 64GiB
+    docker: true
+
   - name: nebula
     # Model training for the Nebula project, with the GTX 1080 Ti (gpu: true,
     # roles/nvidia_host). Used now and then, so its ceiling overcommits

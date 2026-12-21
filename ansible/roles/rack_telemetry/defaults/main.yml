@@ -44,6 +44,10 @@ rack_telemetry_container_journals:
     - actions.runner.flowionab-flowion.knight.service
     - ssh.service
     - docker.service
+  gha-flowion-2:
+    - actions.runner.flowionab-flowion.knight-2.service
+    - ssh.service
+    - docker.service
 
 # Processes whose presence says a service is up, counted per container (from
 # their cgroup) by name. The host sees every container's processes: one kernel.

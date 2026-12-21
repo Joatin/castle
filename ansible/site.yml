@@ -33,10 +33,15 @@
   roles:
     - agent_access
 
-- name: GitHub Actions runner in the gha-flowion container
+- name: GitHub Actions runners in the gha-flowion and gha-flowion-2 containers
   hosts: incus_hosts
   roles:
     - gha_runner
+    # The second runner: same label, so GitHub gives any job to whichever is free.
+    - role: gha_runner
+      vars:
+        gha_runner_container: gha-flowion-2
+        gha_runner_name: knight-2
 
 - name: Model training for Nebula in the nebula container, on the GPU
   hosts: incus_hosts

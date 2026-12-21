@@ -15,12 +15,17 @@ This first version:
 
 | Name | CPU | RAM | Disk |
 |---|---|---|---|
-| nativelink | 16 | 18 GiB | 32 GiB + the whole Kingston |
-| agents | 4 | 8 GiB | 200 GiB |
-| gha-flowion | 2 | 3 GiB | 64 GiB |
+| nativelink | 16 | 16 GiB | 32 GiB + the whole Kingston |
+| agents | 20 | 12 GiB | 200 GiB |
+| gha-flowion | 4 | 8 GiB | 64 GiB |
+| gha-flowion-2 | 4 | 8 GiB | 64 GiB |
+| nebula | 20 | 10 GiB | 32 GiB + 100 GiB data |
+
+`ansible/host_vars/knight.yml` is the source of truth; these are ceilings, not reservations.
 
   Most of the CPU goes to `nativelink`, because it runs the build actions. The other two
-  mostly wait for those actions and only run Bazel's client.
+  mostly wait for those actions and only run Bazel's client. The two CI runners
+  (`knight` and `knight-2`) share one label and take any job.
 - runs **NativeLink** in `nativelink`: cache, scheduler and worker in one process
   (`roles/nativelink`), on the Kingston. Build actions run in the same userland as
   Flowion's farm worker (`python:3.12-slim-bookworm` by digest plus Chrome's libraries),
@@ -297,6 +302,5 @@ runs an OpenTelemetry collector on knight as root and pushes to
 ## Next steps
 
 - The Mac mini as the build Mac (plan in "The build Mac")
-- GitHub Actions runner for Flowion in `gha-flowion`
 - NUT client pointing at the UniFi UPS
 - Snapshots and backups to the UNAS
