@@ -53,15 +53,15 @@
         [ -z "$left" ] && [ "$open" -eq 0 ] && exit 0
         echo "ci-job-started: stopping Bazel left by a cancelled job (clients: $(echo "$left" | tr "\n" " "); server commands still open: $open)"
         if [ -n "$left" ]; then
-          pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+          pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
           sleep 3
-          pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null
+          pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
         fi
         # The server is running the orphaned command; this job pays one cold
         # analysis instead of waiting on its lock.
-        pkill -TERM -u "$u" -f '^bazel[(]' 2>/dev/null
+        pkill -TERM -u "$u" -f '^bazel[(]' 2>/dev/null || true
         sleep 3
-        pkill -KILL -u "$u" -f '^bazel[(]' 2>/dev/null
+        pkill -KILL -u "$u" -f '^bazel[(]' 2>/dev/null || true
         exit 0
     - name: runner.env
       content: |
