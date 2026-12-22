@@ -45,3 +45,15 @@ agent_access_kubectl_sha256: ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17
 agent_access_github_repository: flowion
 agent_access_github_owner: flowionab
 agent_access_github_key_file: "{{ lookup('env', 'HOME') }}/.config/castle/flowion-knight-app.pem"
+
+# App Store Connect, for reading TestFlight crashes, feedback and release state
+# (Flowion spec 313, FR-019). A team key with the Developer role ONLY: Apple's
+# role table gives it no "Submit apps" and TestFlight builds read-only, but it
+# can upload a build. Never the fastlane key on the owner's Mac, which can
+# release. Its key id and the issuer id (neither is secret) go here; the private
+# key goes to agent_access_appstore_key_file on the Mac running Ansible, which
+# this role copies into the minter; delete it from the Mac afterwards. While
+# either id is empty, /appstore-token answers 404.
+agent_access_appstore_key_id: ""
+agent_access_appstore_issuer_id: ""
+agent_access_appstore_key_file: "{{ lookup('env', 'HOME') }}/.config/castle/appstore-connect.p8"

@@ -200,6 +200,36 @@
     - agent_access_github_client_id | length > 0
     - agent_access_github_key.stat.exists
 
+- name: Check whether the controller has the App Store Connect key
+  ansible.builtin.stat:
+    path: "{{ agent_access_appstore_key_file }}"
+  delegate_to: localhost
+  become: false
+  register: agent_access_appstore_key
+
+# The same, for reading TestFlight and release state (Flowion spec 313).
+# Afterwards the owner deletes the file from the Mac; the minter keeps its copy.
+- name: Put the App Store Connect key in the minter
+  ansible.builtin.shell: |
+    set -euo pipefail
+    incus exec {{ agent_access_minter_container }} -- sh -c \
+      'umask 077; cat > /var/lib/agent-minter/appstore-connect.p8.new &&
+       chown minter:minter /var/lib/agent-minter/appstore-connect.p8.new &&
+       if cmp -s /var/lib/agent-minter/appstore-connect.p8.new /var/lib/agent-minter/appstore-connect.p8; then
+         rm /var/lib/agent-minter/appstore-connect.p8.new; echo changed=0;
+       else
+         mv /var/lib/agent-minter/appstore-connect.p8.new /var/lib/agent-minter/appstore-connect.p8; echo changed=1;
+       fi'
+  args:
+    executable: /bin/bash
+    stdin: "{{ lookup('ansible.builtin.file', agent_access_appstore_key_file) }}"
+  no_log: true
+  register: agent_access_appstore_key_push
+  changed_when: "'changed=1' in agent_access_appstore_key_push.stdout"
+  when:
+    - agent_access_appstore_key_id | length > 0
+    - agent_access_appstore_key.stat.exists
+
 - name: Start the minter's firewall and service
   ansible.builtin.command: >-
     incus exec {{ agent_access_minter_container }} -- sh -c
@@ -207,8 +237,8 @@
      systemctl enable --now nftables >/dev/null 2>&1 &&
      {{ "systemctl restart nftables &&" if agent_access_minter_files is changed else "" }}
      systemctl enable agent-minter >/dev/null 2>&1 &&
-     {{ "systemctl restart agent-minter" if (agent_access_minter_files is changed or agent_access_github_key_push is changed) else "systemctl start agent-minter" }}'
-  changed_when: agent_access_minter_files is changed or agent_access_github_key_push is changed
+     {{ "systemctl restart agent-minter" if (agent_access_minter_files is changed or agent_access_github_key_push is changed or agent_access_appstore_key_push is changed) else "systemctl start agent-minter" }}'
+  changed_when: agent_access_minter_files is changed or agent_access_github_key_push is changed or agent_access_appstore_key_push is changed
 
 # --- The agents container's side ---------------------------------------------
 

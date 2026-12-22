@@ -191,7 +191,8 @@ in **agent-minter**, a small container of its own:
   port 8080 and lets out only DNS, DHCP and HTTPS.
 - **What it serves:** `/google-token` (flowion-knight-agent, 1 h; kubectl's
   kubeconfig asks for it), `/grafana-token` (1 h), `/github-token` (knight's own
-  App, once set up), `/jwks` (the public key) and `/healthz`. Its log
+  App, once set up), `/appstore-token` (App Store Connect, 19 min, once set
+  up), `/jwks` (the public key) and `/healthz`. Its log
   (`journalctl -u agent-minter`) has paths and outcomes, never a token.
 
 **Switching it on** is in the flowion repo: commit the public key the playbook
@@ -209,6 +210,15 @@ private key lives only in the minter. git and gh in the agents container use
 it, and the owner's token is gone from the container (since 2026-12-21).
 To rotate the key: generate a new one, put it at
 `~/.config/castle/flowion-knight-app.pem`, run the playbook, delete the file.
+
+**Reading App Store Connect** (Flowion spec 313: TestFlight crashes and feedback,
+build and release state): a team key named `knight-agent (Developer)` with the
+Developer role only, which cannot submit an app. Never the fastlane key on the
+owner's Mac, which can release. To set it up or rotate it: put its two ids in
+`host_vars/knight.yml` (`agent_access_appstore_key_id`,
+`agent_access_appstore_issuer_id`), the key at
+`~/.config/castle/appstore-connect.p8`, run the playbook, delete the file. To
+revoke it, revoke the key in App Store Connect.
 
 ## The build Mac (iOS for knight's agents)
 

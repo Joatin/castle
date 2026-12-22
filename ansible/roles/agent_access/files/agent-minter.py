@@ -8,10 +8,12 @@
 #   GET /google-token   Google access token for flowion-knight-agent, 1 hour
 #   GET /grafana-token  JWT for grafana.flowion.io, 1 hour
 #   GET /github-token   flowion-knight App installation token, 1 hour (when set up)
+#   GET /appstore-token App Store Connect JWT, Developer role, 19 min (when set up)
 #   GET /jwks           the PUBLIC key, for committing to the flowion repo
 #   GET /healthz        "ok"
 #
-# Each token is cached and minted again when under 10 minutes remain. Every
+# Each token is cached and minted again when under 10 minutes remain (5 for
+# Apple's, which may live 20 at most). Every
 # request is logged with its path, outcome and status; a token never is.
 
 import base64
@@ -26,11 +28,13 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 CONFIG = json.load(open(os.environ.get("MINTER_CONFIG", "/etc/agent-minter/config.json")))
 KEY_PATH = CONFIG["key_path"]
 GITHUB_KEY_PATH = CONFIG["github_key_path"]
+APPSTORE_KEY_PATH = CONFIG["appstore_key_path"]
 REFRESH_BEFORE_S = 600
 
 
@@ -91,7 +95,8 @@ JWKS = {
 
 
 def sign_jwt(claims, key, kid=None):
-    header = {"alg": "RS256", "typ": "JWT"}
+    es256 = isinstance(key, ec.EllipticCurvePrivateKey)
+    header = {"alg": "ES256" if es256 else "RS256", "typ": "JWT"}
     if kid:
         header["kid"] = kid
     signing_input = (
@@ -99,7 +104,12 @@ def sign_jwt(claims, key, kid=None):
         + "."
         + b64url(json.dumps(claims, separators=(",", ":")).encode())
     )
-    signature = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
+    if es256:
+        # A JWT wants r and s as 32 bytes each, not the DER that sign() returns.
+        r, s = decode_dss_signature(key.sign(signing_input.encode(), ec.ECDSA(hashes.SHA256())))
+        signature = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+    else:
+        signature = key.sign(signing_input.encode(), padding.PKCS1v15(), hashes.SHA256())
     return signing_input + "." + b64url(signature)
 
 
@@ -207,16 +217,45 @@ def github_enabled():
     return bool(CONFIG.get("github_client_id")) and os.path.exists(GITHUB_KEY_PATH)
 
 
+def mint_appstore():
+    """Signed here: Apple is never called, so a revoked key shows as Apple's 401."""
+    with open(APPSTORE_KEY_PATH, "rb") as f:
+        key = serialization.load_pem_private_key(f.read(), password=None)
+    now = int(time.time())
+    # Apple refuses more than 20 minutes, counted from iat and from its own
+    # clock; a minute's margin on both allows for clocks that differ.
+    token = sign_jwt(
+        {
+            "iss": CONFIG["appstore_issuer_id"],
+            "iat": now - 30,
+            "exp": now + 1140,
+            "aud": "appstoreconnect-v1",
+        },
+        key,
+        CONFIG["appstore_key_id"],
+    )
+    return token, now + 1140
+
+
+def appstore_enabled():
+    return (
+        bool(CONFIG.get("appstore_key_id"))
+        and bool(CONFIG.get("appstore_issuer_id"))
+        and os.path.exists(APPSTORE_KEY_PATH)
+    )
+
+
 class Cached:
-    def __init__(self, mint):
+    def __init__(self, mint, refresh_before=REFRESH_BEFORE_S):
         self.mint = mint
+        self.refresh_before = refresh_before
         self.lock = threading.Lock()
         self.token = None
         self.expires = 0
 
     def get(self):
         with self.lock:
-            if self.token is None or self.expires - time.time() < REFRESH_BEFORE_S:
+            if self.token is None or self.expires - time.time() < self.refresh_before:
                 self.token, self.expires = self.mint()
                 return self.token, "minted"
             return self.token, "cached"
@@ -226,6 +265,7 @@ TOKENS = {
     "/google-token": Cached(mint_google),
     "/grafana-token": Cached(mint_grafana),
     "/github-token": Cached(mint_github),
+    "/appstore-token": Cached(mint_appstore, refresh_before=300),
 }
 
 
@@ -251,6 +291,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, json.dumps(JWKS, indent=2) + "\n", "jwks")
         if path == "/github-token" and not github_enabled():
             return self.reply(404, "The GitHub App is not set up in the minter.\n", "github_not_set_up")
+        if path == "/appstore-token" and not appstore_enabled():
+            return self.reply(404, "The App Store Connect key is not set up in the minter.\n", "appstore_not_set_up")
         cached = TOKENS.get(path)
         if cached is None:
             return self.reply(404, "Not found.\n", "not_found")
@@ -269,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     host, port = CONFIG["listen"].rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)), Handler)
-    log(event="listening", listen=CONFIG["listen"], kid=KID, github=github_enabled())
+    log(event="listening", listen=CONFIG["listen"], kid=KID, github=github_enabled(), appstore=appstore_enabled())
     server.serve_forever()
 
 
