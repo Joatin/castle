@@ -115,6 +115,12 @@ There is no authentication: everything that can reach port 50051 (the Rack netwo
 admin Mac) may read and write the cache and submit actions. The worker API is on loopback only,
 so nothing on the network can register as a worker.
 
+NativeLink 1.10.2 can lose track of its worker's memory until nothing fits and all of CI waits.
+The config avoids the usual cause (`nativelink_worker_timeout_s`), and `nativelink-unjam.timer` in
+the container looks every minute: it restarts NativeLink only when nothing runs, memory is missing
+and an action has waited 5 minutes. `journalctl -u nativelink-unjam` there says what it did.
+After a change: `ansible/roles/nativelink/tests/nativelink-unjam.test.sh`.
+
 ## Agents
 
 The `agents` container runs Claude Code as the user `agent` (`roles/agents`): Flowion cloned

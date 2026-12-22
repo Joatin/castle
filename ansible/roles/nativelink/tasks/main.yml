@@ -40,6 +40,16 @@
     - nativelink-save-hints.timer
   register: nativelink_files
 
+- name: Put the unjammer beside them
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ nativelink_host_dir }}/{{ item }}"
+    mode: "0644"
+  loop:
+    - nativelink-unjam
+    - nativelink-unjam.service
+    - nativelink-unjam.timer
+
 - name: Copy the build context into the container when it differs
   ansible.builtin.shell: |
     set -euo pipefail
@@ -68,7 +78,7 @@
     chown 65534:65534 {{ nativelink_data_dir }}
   changed_when: false
 
-- name: Install the hints saver and its timer in the container
+- name: Install the hints saver, the unjammer and their timers in the container
   ansible.builtin.shell: |
     set -euo pipefail
     changed=0
@@ -77,7 +87,10 @@
     for entry in \
       "nativelink-save-hints:/usr/local/bin/nativelink-save-hints:0755" \
       "nativelink-save-hints.service:/etc/systemd/system/nativelink-save-hints.service:0644" \
-      "nativelink-save-hints.timer:/etc/systemd/system/nativelink-save-hints.timer:0644"; do
+      "nativelink-save-hints.timer:/etc/systemd/system/nativelink-save-hints.timer:0644" \
+      "nativelink-unjam:/usr/local/bin/nativelink-unjam:0755" \
+      "nativelink-unjam.service:/etc/systemd/system/nativelink-unjam.service:0644" \
+      "nativelink-unjam.timer:/etc/systemd/system/nativelink-unjam.timer:0644"; do
       IFS=: read -r src dest mode <<< "$entry"
       want="$(sha256sum "{{ nativelink_host_dir }}/$src" | cut -d' ' -f1)"
       have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum $dest 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
@@ -89,7 +102,7 @@
     if [ "$changed" = 1 ]; then
       incus exec {{ nativelink_container }} -- systemctl daemon-reload
     fi
-    incus exec {{ nativelink_container }} -- systemctl enable --now nativelink-save-hints.timer >/dev/null 2>&1
+    incus exec {{ nativelink_container }} -- systemctl enable --now nativelink-save-hints.timer nativelink-unjam.timer >/dev/null 2>&1
     echo "changed=$changed"
   args:
     executable: /bin/bash

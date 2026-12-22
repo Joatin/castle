@@ -82,3 +82,16 @@ nativelink_action_home: /home/worker
 # listing (loopback only) on a timer and just before every restart.
 nativelink_hints_file: scheduler-hints.json
 nativelink_hints_save_every: 10min
+
+# How long the scheduler waits for the worker: before it drops a silent worker,
+# and past an action's own timeout before it takes the action back and sends it
+# out again. NativeLink's default is 10 s. In a burst, a test that passed in 32 s
+# of its 60 took longer than that to report, so the scheduler sent it to this
+# same worker while its first entry was still there. NativeLink 1.10.2 then counts
+# its memory twice and returns it once, and the worker shrinks until nothing fits:
+# the jams of 2026-12-21 and 22. (Reproduced on the same binary: it leaked with
+# 6 s, not with 300 s.) Over the worker's own 600 s limit on an upload, so the
+# worker always answers first. The cost: an action that truly hangs past its
+# timeout is retried after 11 minutes, not 10 s. A worker that dies is noticed at
+# once: it is this same process.
+nativelink_worker_timeout_s: 660

@@ -1,0 +1,63 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/nativelink).
+# Restarts NativeLink when its scheduler has jammed on memory it never got back.
+#
+# NativeLink 1.10.2 (and main on 2026-12-22) counts an action's reservation twice
+# and returns it once when it sends an operation back to the worker that still
+# holds it (worker.rs, run_action: the insert replaces the entry). What is lost
+# stays lost until a restart, and once the biggest queued action no longer fits,
+# nothing runs. worker_timeout_s in nativelink.json5 takes away the usual cause;
+# this is the net under it.
+#
+# It restarts only when every one of SAMPLES looks in a row shows all of:
+#   - a worker connected, and no action running on any
+#   - a worker with less memory to give than it has: with nothing running, a leak
+#   - an action queued for MIN_QUEUE_AGE seconds or more
+# Any other jam is left to Flowion's alert (rack-nativelink-queue-stuck), as a
+# restart would not cure it. A question without an answer means no restart.
+set -euo pipefail
+
+api="${API:-http://127.0.0.1:50061/admin/scheduler/MAIN_SCHEDULER}"
+container="${CONTAINER:-nativelink-nativelink-1}"
+min_queue_age="${MIN_QUEUE_AGE:-300}"
+min_uptime="${MIN_UPTIME:-900}"
+samples="${SAMPLES:-3}"
+sample_gap="${SAMPLE_GAP:-10}"
+save_hints="${SAVE_HINTS:-/usr/local/bin/nativelink-save-hints}"
+
+ask() { curl -fsS --max-time 10 "$api/$1"; }
+
+# Prints what it saw and succeeds when jammed, and only then.
+jammed() {
+  local workers demand now
+  workers="$(ask workers)" || return 1
+  demand="$(ask demand)" || return 1
+  now="$(date +%s)"
+  jq -enr --argjson w "$workers" --argjson d "$demand" \
+    --argjson now "$now" --argjson min "$min_queue_age" '
+    ([$w[].running_actions] | add // 0) as $running
+    | ([$w[] | (.platform_properties.memory_kb | tonumber)
+             - (.available_platform_properties.memory_kb | tonumber)] | add // 0) as $leaked
+    | ([$d[] | $now - (.queued_since_ms / 1000 | floor)] | max // 0) as $age
+    | if ($w | length) > 0 and $running == 0 and $leaked > 0 and $age >= $min
+      then "\($d | length) queued, the oldest for \($age) s, 0 running, \($leaked) KiB leaked"
+      else empty end'
+}
+
+for ((i = 1; i <= samples; i++)); do
+  [ "$i" -eq 1 ] || sleep "$sample_gap"
+  seen="$(jammed)" || exit 0
+done
+
+# Never twice in a row: if a restart did not help, another will not.
+started="$(docker inspect -f '{{.State.StartedAt}}' "$container" | jq -Rr 'sub("\\.[0-9]+"; "") | fromdate')"
+up=$(( $(date +%s) - started ))
+if [ "$up" -lt "$min_uptime" ]; then
+  echo "NativeLink jammed ($seen) but started only $up s ago; left for a person"
+  exit 0
+fi
+
+echo "NativeLink jammed: $seen. Restarting it"
+"$save_hints" || echo "Could not save the learned action sizes; restarting anyway"
+docker restart "$container" > /dev/null
+echo "NativeLink restarted; Bazel sends its actions again"

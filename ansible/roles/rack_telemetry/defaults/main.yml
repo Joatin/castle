@@ -35,6 +35,8 @@ rack_telemetry_container_journals:
   nativelink:
     # docker.service carries NativeLink's own lines: its compose logs to journald.
     - docker.service
+    # Says when it restarted a jammed NativeLink, and why (roles/nativelink).
+    - nativelink-unjam.service
     - ssh.service
   agents:
     # The build Mac's tunnel and the agents' git/ssh traffic land in ssh.service.

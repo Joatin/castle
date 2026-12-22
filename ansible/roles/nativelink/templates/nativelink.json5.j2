@@ -119,6 +119,9 @@
         // start keep re-learning safe; it only costs one slower build.
         scheduler: {
           simple: {
+            // Over the worker's upload limit (600 s): a shorter wait leaks the
+            // worker's memory budget and jams the queue (defaults/main.yml).
+            worker_timeout_s: {{ nativelink_worker_timeout_s | int }},
             supported_platform_properties: {
               cpu_count: "minimum",
               memory_kb: "minimum",
