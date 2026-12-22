@@ -182,3 +182,9 @@ cpu_max_freq_mhz: 4900
 # at ~/.config/castle/flowion-knight-app.pem on this Mac for one run, then away.
 agent_access_github_client_id: Iv23liW4q80zLla10ZyD
 agent_access_github_installation_id: "195411546"
+
+# App Store Connect, read by knight's agents: the team key "knight-agent
+# (Developer)", 2026-12-22. Ids, not secrets. Its private key goes at
+# ~/.config/castle/appstore-connect.p8 on this Mac for one run, then away.
+agent_access_appstore_key_id: UH854934V2
+agent_access_appstore_issuer_id: b51d70da-e4ba-4178-adef-f326f678b02a
