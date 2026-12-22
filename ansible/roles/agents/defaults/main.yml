@@ -33,6 +33,13 @@ agents_bazelisk_sha256: 37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f
 agents_yq_version: "4.54.1"
 agents_yq_sha256: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
 
+# helm, pinned to Flowion's guard pin (MODULE.bazel, helm_x86_64_unknown_linux_gnu):
+# the chart checks and skills that call `helm` from PATH (template, lint) need
+# it, and an agent here had none (2026-12-22). sha256 of helm-v4.3.0-linux-amd64.tar.gz,
+# the archive MODULE.bazel already verifies.
+agents_helm_version: "4.3.0"
+agents_helm_sha256: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
+
 # Remote Control: the name knight has in the Claude app, and how many sessions
 # may run at once (each its own git worktree). Memory is the real limit:
 # agents has 12 GiB, about 2 GiB per session.

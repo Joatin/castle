@@ -41,6 +41,29 @@
     checksum: "sha256:{{ agents_yq_sha256 }}"
     mode: "0755"
 
+- name: Download helm {{ agents_helm_version }}
+  ansible.builtin.get_url:
+    url: "https://get.helm.sh/helm-v{{ agents_helm_version }}-linux-amd64.tar.gz"
+    dest: "{{ agents_host_dir }}/helm-v{{ agents_helm_version }}.tar.gz"
+    checksum: "sha256:{{ agents_helm_sha256 }}"
+    mode: "0644"
+
+- name: Unpack helm {{ agents_helm_version }}
+  ansible.builtin.unarchive:
+    src: "{{ agents_host_dir }}/helm-v{{ agents_helm_version }}.tar.gz"
+    dest: "{{ agents_host_dir }}"
+    remote_src: true
+    include: ["linux-amd64/helm"]
+    extra_opts: ["--strip-components=1"]
+    creates: "{{ agents_host_dir }}/.helm-v{{ agents_helm_version }}"
+
+- name: Mark helm {{ agents_helm_version }} unpacked
+  ansible.builtin.file:
+    path: "{{ agents_host_dir }}/.helm-v{{ agents_helm_version }}"
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+
 - name: Read the owner's Claude instructions on the controller
   ansible.builtin.set_fact:
     agents_owner_claude_md_content: "{{ lookup('ansible.builtin.file', agents_owner_claude_md, errors='ignore') | default('', true) }}"
@@ -57,7 +80,7 @@
   loop_control:
     label: "{{ item.name }}"
 
-- name: Copy bazelisk, yq and the configuration into the container when they differ
+- name: Copy bazelisk, yq, helm and the configuration into the container when they differ
   ansible.builtin.shell: |
     set -euo pipefail
     changed=0
@@ -73,6 +96,7 @@
     }
     push {{ agents_host_dir }}/bazelisk     /usr/local/bin/bazelisk                    root 0755
     push {{ agents_host_dir }}/yq           /usr/local/bin/yq                          root 0755
+    push {{ agents_host_dir }}/helm         /usr/local/bin/helm                        root 0755
     push {{ agents_host_dir }}/bazelrc      {{ agents_home }}/.bazelrc                 {{ agents_user }} 0644
     push {{ agents_host_dir }}/CLAUDE.md    {{ agents_home }}/.claude/CLAUDE.md        {{ agents_user }} 0644
     push {{ agents_host_dir }}/settings.json {{ agents_home }}/.claude/settings.json   {{ agents_user }} 0644
