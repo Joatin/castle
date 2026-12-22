@@ -1,0 +1,25 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/agents).
+# Exit 0 when no agent is working, 1 (and says who) when one is. A restart
+# keeps a Remote Control session (it reconnects and resumes, seen 2026-12-22)
+# but kills whatever it is running, so "working" is either of:
+#   - a session with a child process: a build, a test, a sleep it waits on;
+#   - a transcript written in the last 15 minutes (subagents have their own).
+# A session merely left open is idle. Bazel servers detach, so they don't count.
+set -euo pipefail
+user="${AGENTS_USER:-agent}"
+quiet_minutes="${AGENTS_QUIET_MINUTES:-15}"
+home="$(getent passwd "$user" | cut -d: -f6)"
+
+for session in $(pgrep -u "$user" -f -- '--print --sdk-url' || true); do
+  if child="$(pgrep -l -P "$session" | head -1)" && [ -n "$child" ]; then
+    echo "busy: session process $session is running $child"
+    exit 1
+  fi
+done
+recent="$(find "$home/.claude/projects" -name '*.jsonl' -mmin "-$quiet_minutes" -print -quit 2>/dev/null || true)"
+if [ -n "$recent" ]; then
+  echo "busy: a transcript was written in the last $quiet_minutes minutes"
+  exit 1
+fi
+echo "idle"

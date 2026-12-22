@@ -1,0 +1,14 @@
+# Managed by Ansible (castle, roles/upkeep).
+[Unit]
+Description=Send how stale the containers and Claude Code are to the collector
+After=network-online.target rack-telemetry.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+StateDirectory=rack-freshness
+Environment="CONTAINERS={{ upkeep_containers | join(' ') }}"
+Environment=CHANNEL={{ agents_claude_channel }}
+Environment=STATE_FILE=/var/lib/rack-freshness/claude.json
+Environment=OTLP_URL=http://127.0.0.1:{{ rack_otlp_http_port }}/v1/metrics
+ExecStart=/usr/local/sbin/rack-freshness

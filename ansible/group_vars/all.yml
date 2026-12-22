@@ -44,6 +44,8 @@ host_packages:
   - kitty-terminfo
 
 container_base_packages:
+  # Debian's security updates, daily (roles/containers writes its settings).
+  - unattended-upgrades
   - curl
   - ca-certificates
   - git
@@ -64,3 +66,11 @@ mac_bridge_tunnel_host: 192.168.10.80   # the agents container: reserve it in Un
 mac_bridge_tunnel_user: tunnel
 mac_bridge_port: 2222                   # on the agents container's 127.0.0.1
 mac_bridge_user: agent                  # the macOS user the agents work as
+
+# The collector's loopback OTLP/HTTP port for the rack's own numbers:
+# roles/rack_telemetry listens there, roles/upkeep sends to it.
+rack_otlp_http_port: 4329
+
+# Claude Code's release channel on the agents container: stable or latest
+# (roles/agents sets it, roles/upkeep measures against it).
+agents_claude_channel: stable

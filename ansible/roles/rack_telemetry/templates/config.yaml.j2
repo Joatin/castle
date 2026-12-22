@@ -78,6 +78,12 @@ receivers:
       grpc:
         endpoint: 127.0.0.1:{{ nativelink_otlp_metrics_port }}
 
+  # The rack's own numbers (roles/upkeep), sent by a timer on this host.
+  otlp/rack:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:{{ rack_otlp_http_port }}
+
   journald/{{ inventory_hostname }}:
     directory: /var/log/journal
     priority: info
@@ -238,6 +244,10 @@ service:
     metrics/nativelink:
       receivers: [otlp/nativelink]
       processors: [filter/nativelink, transform/nativelink, resource/nativelink_metrics, batch]
+      exporters: [otlphttp/door]
+    metrics/rack:
+      receivers: [otlp/rack]
+      processors: [resource/{{ inventory_hostname }}, batch]
       exporters: [otlphttp/door]
     logs/{{ inventory_hostname }}:
       receivers: [journald/{{ inventory_hostname }}]

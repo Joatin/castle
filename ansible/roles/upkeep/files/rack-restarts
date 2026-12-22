@@ -1,0 +1,77 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/upkeep).
+# Restarts each container that has been up for RESTART_AFTER_DAYS when nobody
+# uses it, and after ANYWAY_AFTER_DAYS whether or not. One at a time, and the
+# next only when the last is back in service.
+set -euo pipefail
+read -ra containers <<< "${CONTAINERS:?}"
+after=$(( ${RESTART_AFTER_DAYS:?} * 86400 ))
+anyway=$(( ${ANYWAY_AFTER_DAYS:?} * 86400 ))
+patience="${SERVICE_TIMEOUT_SECONDS:-300}"
+exec 9> "${LOCK:-/run/lock/rack-restarts}"
+flock -n 9 || { echo "another run is in progress"; exit 0; }
+
+# stdin closed: `incus exec` would otherwise read this script's.
+in_ct() { local c="$1"; shift; incus exec "$c" -- "$@" < /dev/null; }
+
+uptime_of() { in_ct "$1" cut -d. -f1 /proc/uptime; }
+
+# 0 and a reason when in use. A question that cannot be answered counts as in use.
+in_use() {
+  local c="$1" rc=0 out
+  case "$c" in
+    gha-*)
+      in_ct "$c" pgrep -x Runner.Worker > /dev/null || rc=$?
+      [ "$rc" -eq 1 ] && return 1
+      echo "$c is running a CI job"; return 0 ;;
+    agents)
+      out="$(in_ct "$c" agents-idle)" && return 1
+      echo "agents: ${out:-agents-idle failed}"; return 0 ;;
+    nativelink)
+      # It builds for the others, so it is in use while any of them is. Its own
+      # processes do not say: tests leave some behind.
+      local other
+      for other in "${containers[@]}"; do
+        [ "$other" = nativelink ] && continue
+        in_use "$other" && return 0
+      done
+      return 1 ;;
+    *) echo "no idle check for $c"; return 0 ;;
+  esac
+}
+
+healthy() {
+  case "$1" in
+    gha-*) in_ct "$1" pgrep -x Runner.Listener > /dev/null ;;
+    agents) in_ct "$1" systemctl is-active --quiet claude-remote-control ;;
+    nativelink) in_ct "$1" curl -fsS -m 5 -o /dev/null http://127.0.0.1:50051/status ;;
+  esac
+}
+
+for c in "${containers[@]}"; do
+  up="$(uptime_of "$c")" || { echo "$c: not running, or no uptime" >&2; exit 1; }
+  if [ "$up" -lt "$after" ]; then
+    echo "$c: up $(( up / 86400 )) d, not due"
+    continue
+  fi
+  if reason="$(in_use "$c")"; then
+    if [ "$up" -lt "$anyway" ]; then
+      echo "$c: up $(( up / 86400 )) d, due, but in use: $reason"
+      continue
+    fi
+    echo "$c: restarting although in use ($reason): up $(( up / 86400 )) d"
+  fi
+  # What NativeLink learned about action sizes, so the next start seeds from it.
+  [ "$c" != nativelink ] || in_ct "$c" /usr/local/bin/nativelink-save-hints || echo "nativelink: hints not saved" >&2
+  echo "$c: restarting, up $(( up / 86400 )) d"
+  incus restart "$c" --timeout 120 < /dev/null || incus restart "$c" --force < /dev/null
+  deadline=$(( SECONDS + patience ))
+  until healthy "$c" 2> /dev/null; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "$c: its service did not come back in $patience s; stopping here" >&2
+      exit 1
+    fi
+    sleep "${POLL_SECONDS:-5}"
+  done
+  echo "$c: back in service"
+done

@@ -1,0 +1,9 @@
+# Managed by Ansible (castle, roles/upkeep).
+[Unit]
+Description=Look for containers due a restart, each night after claude-upkeep's tries
+
+[Timer]
+OnCalendar=*-*-* 04,05,06:30:00
+
+[Install]
+WantedBy=timers.target

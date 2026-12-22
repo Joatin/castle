@@ -1,0 +1,10 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Update Claude Code every night, with two more tries for a quiet moment
+
+[Timer]
+OnCalendar=*-*-* 04,05,06:00:00 {{ timezone }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

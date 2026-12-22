@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# Managed by Ansible (castle, roles/upkeep).
+"""Sends how stale the rack is to the local collector (Flowion ADR-0471).
+
+rack.container.uptime{container}: seconds since each container started.
+rack.claude_code.behind: seconds since the Claude Code that RUNS (not the one
+installed) fell behind its release channel; 0 when it is current.
+
+Separate from claude-upkeep on purpose: it must notice when that never runs.
+What cannot be read is not sent, never sent as 0, and fails the run.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+RELEASES = os.environ.get("RELEASES_URL", "https://downloads.claude.ai/claude-code-releases/")
+READ_RUNNING = 'readlink "/proc/$(systemctl show claude-remote-control -p MainPID --value)/exe"'
+
+
+def version(text):
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)\s*$", text.strip())
+    if not match:
+        raise ValueError("no version in %r" % text[:80])
+    return tuple(int(part) for part in match.groups())
+
+
+def behind(running, released, since, now):
+    """(seconds behind, the `since` to remember)."""
+    if running >= released:
+        return 0, None
+    since = min(since or now, now)
+    return now - since, since
+
+
+def in_container(name, *command):
+    return subprocess.run(["incus", "exec", name, "--"] + list(command), check=True, timeout=60,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout
+
+
+def gauge(name, unit, points):
+    now = str(time.time_ns())
+    return {"name": name, "unit": unit, "gauge": {"dataPoints": [
+        {"timeUnixNano": now, "asDouble": float(value),
+         "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in labels.items()]}
+        for labels, value in points]}}
+
+
+def main():
+    state_file = os.environ["STATE_FILE"]
+    errors, metrics, uptimes = [], [], []
+    for name in os.environ["CONTAINERS"].split():
+        try:
+            uptimes.append(({"container": name}, float(in_container(name, "cat", "/proc/uptime").split()[0])))
+        except Exception as error:
+            errors.append("%s uptime: %s" % (name, error))
+    if uptimes:
+        metrics.append(gauge("rack.container.uptime", "s", uptimes))
+    try:
+        with urllib.request.urlopen(RELEASES + os.environ["CHANNEL"], timeout=20) as answer:
+            released = version(answer.read(100).decode())
+        running = version(in_container("agents", "sh", "-c", READ_RUNNING))
+        try:
+            with open(state_file) as file:
+                since = json.load(file)["since"]
+        except FileNotFoundError:
+            since = None
+        seconds, since = behind(running, released, since, time.time())
+        with open(state_file + ".new", "w") as file:
+            json.dump({"since": since}, file)
+        os.replace(state_file + ".new", state_file)
+        metrics.append(gauge("rack.claude_code.behind", "s", [({}, seconds)]))
+        print("Claude Code runs %s, channel has %s, behind for %.1f d" % (
+            ".".join(map(str, running)), ".".join(map(str, released)), seconds / 86400))
+    except Exception as error:
+        errors.append("claude code: %s" % error)
+    if metrics:
+        body = json.dumps({"resourceMetrics": [{"resource": {}, "scopeMetrics": [
+            {"scope": {"name": "castle.upkeep"}, "metrics": metrics}]}]}).encode()
+        request = urllib.request.Request(os.environ["OTLP_URL"], body, {"Content-Type": "application/json"})
+        urllib.request.urlopen(request, timeout=20).read()
+    for error in errors:
+        print(error, file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

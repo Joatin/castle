@@ -16,8 +16,12 @@ Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart={{ agents_home }}/.local/bin/claude remote-control --name {{ agents_remote_control_name }} --spawn worktree --capacity {{ agents_capacity }} --permission-mode bypassPermissions
 # The server exits after a long network outage, and keeps running the old
 # version after Claude Code updates itself: a restart fixes both.
+# claude-upkeep.timer does it when no agent is working.
 Restart=always
 RestartSec=15
+# Out of memory kills one process, usually a build. systemd's default then stops
+# the whole unit, and every session with it: four times in 27 h (2026-12-22).
+OOMPolicy=continue
 
 [Install]
 WantedBy=multi-user.target

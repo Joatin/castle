@@ -80,6 +80,13 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: Copy the upkeep scripts to the host
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ agents_host_dir }}/{{ item }}"
+    mode: "0755"
+  loop: [agents-idle, claude-upkeep]
+
 - name: Copy bazelisk, yq, helm and the configuration into the container when they differ
   ansible.builtin.shell: |
     set -euo pipefail
@@ -97,6 +104,8 @@
     push {{ agents_host_dir }}/bazelisk     /usr/local/bin/bazelisk                    root 0755
     push {{ agents_host_dir }}/yq           /usr/local/bin/yq                          root 0755
     push {{ agents_host_dir }}/helm         /usr/local/bin/helm                        root 0755
+    push {{ agents_host_dir }}/agents-idle  /usr/local/bin/agents-idle                 root 0755
+    push {{ agents_host_dir }}/claude-upkeep /usr/local/bin/claude-upkeep              root 0755
     push {{ agents_host_dir }}/bazelrc      {{ agents_home }}/.bazelrc                 {{ agents_user }} 0644
     push {{ agents_host_dir }}/CLAUDE.md    {{ agents_home }}/.claude/CLAUDE.md        {{ agents_user }} 0644
     push {{ agents_host_dir }}/settings.json {{ agents_home }}/.claude/settings.json   {{ agents_user }} 0644
@@ -246,20 +255,58 @@
       again and the service takes over.
   when: agents_claude_login.rc != 0
 
-- name: Run Remote Control as a service (restarted when its unit changed)
+# A changed unit restarts it only when no agent is working: daemon-reload alone
+# applies OOMPolicy, and claude-upkeep picks up the rest on the next quiet night.
+- name: Run Remote Control as a service (restarted when its unit changed and no agent works)
   ansible.builtin.shell: |
     set -eu
     c={{ agents_container }}
     changed=0
     incus exec "$c" -- systemctl is-enabled --quiet claude-remote-control || { incus exec "$c" -- systemctl enable claude-remote-control; changed=1; }
-    if [ "{{ agents_unit is changed or agents_name is changed }}" = "True" ]; then
-      incus exec "$c" -- systemctl restart claude-remote-control; changed=1
-    elif ! incus exec "$c" -- systemctl is-active --quiet claude-remote-control; then
+    if ! incus exec "$c" -- systemctl is-active --quiet claude-remote-control; then
       incus exec "$c" -- systemctl start claude-remote-control; changed=1
+    elif [ "{{ agents_unit is changed or agents_name is changed }}" = "True" ]; then
+      if incus exec "$c" -- agents-idle; then
+        incus exec "$c" -- systemctl restart claude-remote-control; changed=1
+      else
+        echo "left running; claude-upkeep.timer restarts it when agents are idle"
+      fi
     fi
     echo "changed=$changed"
   args:
     executable: /bin/bash
   register: agents_service
   changed_when: "'changed=1' in agents_service.stdout"
+  when: agents_claude_login.rc == 0
+
+- name: Render the Claude Code upkeep service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ agents_host_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [claude-upkeep.service, claude-upkeep.timer]
+
+- name: Update Claude Code every night (claude-upkeep.timer)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ agents_container }}
+    changed=0
+    for f in claude-upkeep.service claude-upkeep.timer; do
+      want="$(sha256sum "{{ agents_host_dir }}/$f" | cut -d' ' -f1)"
+      have="$(incus exec "$c" -- sh -c "sha256sum /etc/systemd/system/$f 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode 0644 "{{ agents_host_dir }}/$f" "$c/etc/systemd/system/$f" < /dev/null
+        changed=1
+      fi
+    done
+    if [ "$changed" = 1 ]; then
+      incus exec "$c" -- systemctl daemon-reload
+      incus exec "$c" -- systemctl enable claude-upkeep.timer
+      incus exec "$c" -- systemctl restart claude-upkeep.timer
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_upkeep
+  changed_when: "'changed=1' in agents_upkeep.stdout"
   when: agents_claude_login.rc == 0

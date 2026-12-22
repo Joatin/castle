@@ -1,0 +1,10 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Update Claude Code and restart Remote Control when no agent is working
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=AGENTS_USER={{ agents_user }} MAX_WAIT_DAYS={{ agents_upkeep_max_wait_days }}
+ExecStart=/usr/local/bin/claude-upkeep

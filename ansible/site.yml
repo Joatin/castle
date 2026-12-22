@@ -52,3 +52,8 @@
   hosts: incus_hosts
   roles:
     - rack_telemetry
+
+- name: Restart containers and report how stale the rack is, by itself
+  hosts: incus_hosts
+  roles:
+    - upkeep

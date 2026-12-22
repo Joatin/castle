@@ -107,11 +107,31 @@
   register: ct_packages
   changed_when: "'0 upgraded, 0 newly installed' not in ct_packages.stdout"
 
+# The host's settings (roles/debian_host), in every container: before this only
+# a playbook run updated one (2026-12-22). Debian's security archive only, so
+# Docker, from its own repository, still moves with the playbook. What needs a
+# restart to take effect gets it from roles/upkeep.
+- name: "Turn on automatic security updates in {{ ct.name }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    incus exec {{ ct.name }} -- sh -c '
+      f=/etc/apt/apt.conf.d/20auto-upgrades
+      want="APT::Periodic::Update-Package-Lists \"1\";
+    APT::Periodic::Unattended-Upgrade \"1\";
+    APT::Periodic::AutocleanInterval \"7\";"
+      if [ "$(cat "$f" 2>/dev/null)" = "$want" ]; then echo present; else printf "%s\n" "$want" > "$f"; echo written; fi
+    ' < /dev/null
+  args:
+    executable: /bin/bash
+  register: ct_unattended
+  changed_when: "'written' in ct_unattended.stdout"
+
 # Debian 13 mounts /tmp as tmpfs, so every file there is RAM the container's
 # memory limit counts and the kernel cannot reclaim. In agents it held 3.6 GB
 # of Claude Code scratch files (2026-12-21), the container was OOM-killed once
 # at its limit, and a build burst took the host to 26 GB used. Masked, /tmp is
-# the container's disk from its next start; a running /tmp stays as it is.
+# the container's disk from its next start (roles/upkeep restarts it within days);
+# a running /tmp stays as it is.
 - name: "Keep /tmp on disk in {{ ct.name }}"
   ansible.builtin.command: >-
     incus exec {{ ct.name }} -- sh -c

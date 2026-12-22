@@ -147,6 +147,33 @@ claude remote-control --name knight --spawn worktree --capacity 6 --permission-m
 Then run the playbook again: it starts `claude-remote-control.service` and keeps it running.
 The login expires: `claude auth status --text` shows when (`Sign-in ends:`), and `/login` renews it.
 
+## Updates and restarts
+
+Nothing on knight is meant to run for months untouched. By itself:
+
+| What | How | When |
+|---|---|---|
+| Claude Code on `agents` | `claude-upkeep.timer` in the container: `claude update` (channel **stable**, never below `agents_claude_minimum_version`), then a restart of Remote Control if the version or the unit changed | 04:00, 05:00, 06:00 |
+| Containers | `rack-restarts.timer` on knight: restarts gha-flowion, gha-flowion-2, nativelink and agents once each has been up 7 days | 04:30, 05:30, 06:30 |
+| Debian security updates | `unattended-upgrades`, on knight and in every container | daily |
+
+Both restarts wait until nobody is working: no CI job, and no agent session with a running command
+or a transcript written in the last 15 minutes (`agents-idle` in the container says who). A session
+left open is fine: it reconnects and resumes, but a command it was running is lost. A Claude Code
+update waits at most 7 days, a container at most 14, then they go ahead.
+
+Still by hand: knight's own reboot after a kernel update, **nebula** (a training run may take days)
+and **agent-minter** (both updated by the playbook), and everything pinned to a checksum (Bazelisk,
+yq, helm, kubectl, NativeLink, the GitHub runner, the collector).
+
+`rack-freshness.timer` sends every container's uptime and how long the running Claude Code has been
+behind stable; Flowion alerts on both (its `docs/runbooks/rack.md`).
+
+```sh
+ssh root@192.168.10.80 'agents-idle; journalctl -u claude-upkeep -n 20'   # why no restart yet
+sudo systemctl list-timers 'rack-*'; journalctl -u rack-restarts -n 20     # on knight
+```
+
 ## Production access for the agents (Flowion ADR-0472)
 
 `roles/agent_access` gives the agents short-lived production tokens without a

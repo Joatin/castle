@@ -1,0 +1,15 @@
+# Long-running containers restarted on a schedule, and how stale the rack is.
+# A change that needs a restart (a security update, /tmp on disk) otherwise
+# waits forever: on 2026-12-22 agents still held 3.6 GB of /tmp in RAM a day
+# after castle had moved it to disk.
+
+# In this order, one at a time. NOT nebula: a training run may take days and
+# only its owner knows when it can stop. NOT agent-minter: it is not in
+# `containers`, and holds a key; the playbook updates it.
+upkeep_containers: [gha-flowion, gha-flowion-2, nativelink, agents]
+
+# Restart once a container has been up this long and nobody uses it...
+upkeep_restart_after_days: 7
+# ...and even in use after this long.
+upkeep_restart_anyway_after_days: 14
+

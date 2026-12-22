@@ -40,6 +40,16 @@ agents_yq_sha256: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea
 agents_helm_version: "4.3.0"
 agents_helm_sha256: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
 
+# Claude Code's release channel is agents_claude_channel (group_vars: roles/upkeep
+# reads it too), stable by the owner's choice (2026-12-22): stable is about a
+# week behind latest, and nobody watches the nightly update (claude-upkeep).
+# The floor stops the move to stable from DOWNGRADING: without it `claude
+# update` took 2.1.353 back to stable's 2.1.352. Raise it only when agents need
+# a newer version.
+agents_claude_minimum_version: "2.1.353"
+# How long a needed restart waits for agents to be idle before it goes ahead.
+agents_upkeep_max_wait_days: 7
+
 # Remote Control: the name knight has in the Claude app, and how many sessions
 # may run at once (each its own git worktree). Memory is the real limit:
 # agents has 12 GiB, about 2 GiB per session.

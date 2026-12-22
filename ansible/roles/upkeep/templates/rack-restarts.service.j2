@@ -1,0 +1,9 @@
+# Managed by Ansible (castle, roles/upkeep).
+[Unit]
+Description=Restart containers that have been up for a week, when nobody uses them
+
+[Service]
+Type=oneshot
+Environment="CONTAINERS={{ upkeep_containers | join(' ') }}"
+Environment=RESTART_AFTER_DAYS={{ upkeep_restart_after_days }} ANYWAY_AFTER_DAYS={{ upkeep_restart_anyway_after_days }}
+ExecStart=/usr/local/sbin/rack-restarts

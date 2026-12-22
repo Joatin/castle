@@ -1,0 +1,78 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/agents).
+# Claude Code on this container: update it, then restart Remote Control so the
+# update is what runs. The native updater had fetched nothing in four days
+# (2026-12-22), and an update only takes effect at the next start anyway.
+#
+# Restarts only when there is something to pick up (a new version, or a changed
+# unit file) and no agent is working (agents-idle). After MAX_WAIT_DAYS of
+# always being busy it restarts regardless: sessions resume, commands do not.
+set -euo pipefail
+user="${AGENTS_USER:-agent}"
+unit="${UNIT:-claude-remote-control.service}"
+state="${STATE_DIR:-/var/lib/claude-upkeep}"
+max_wait_days="${MAX_WAIT_DAYS:-7}"
+home="$(getent passwd "$user" | cut -d: -f6)"
+mkdir -p "$state"
+exec 9> "$state/lock"
+flock -n 9 || { echo "another run is in progress"; exit 0; }
+
+failed=0
+# The channel and the floor are in the agent's settings.json.
+if ! timeout 600 su - "$user" -c "PATH=$home/.local/bin:\$PATH claude update" < /dev/null; then
+  echo "claude update FAILED; going on with the version installed" >&2
+  failed=1
+fi
+
+# The version of the process, by its binary's name (versions/2.1.353). For a
+# moment after a start the main process is still systemd's own: ask again.
+running() {
+  local name=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    name="$(basename "$(readlink "/proc/$(systemctl show "$unit" -p MainPID --value)/exe" 2>/dev/null || true)")"
+    [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
+    sleep 1
+  done
+  echo "$name"
+}
+
+installed="$(basename "$(readlink -f "$home/.local/bin/claude")")"
+if ! systemctl is-active --quiet "$unit"; then
+  # Not started yet (no login, roles/agents) or stopped by hand: not ours to start.
+  echo "$unit is not running; installed version is $installed"
+  exit "$failed"
+fi
+started="$(date -d "$(systemctl show "$unit" -p ExecMainStartTimestamp --value)" +%s)"
+unit_file="$(systemctl show "$unit" -p FragmentPath --value)"
+
+why=""
+runs="$(running)"
+[ "$runs" = "$installed" ] || why="runs ${runs:-an unknown version}, $installed is installed"
+[ "$(stat -c %Y "$unit_file")" -le "$started" ] || why="${why:+$why; }its unit file changed since it started"
+if [ -z "$why" ]; then
+  rm -f "$state/waiting-since"
+  echo "up to date: $unit runs $installed"
+  exit "$failed"
+fi
+
+now="$(date +%s)"
+[ -s "$state/waiting-since" ] || echo "$now" > "$state/waiting-since"
+waited=$(( now - $(cat "$state/waiting-since") ))
+if ! busy="$(agents-idle)"; then
+  if [ "$waited" -lt $(( max_wait_days * 86400 )) ]; then
+    echo "restart needed ($why), waiting $(( waited / 3600 )) h so far: $busy"
+    exit "$failed"
+  fi
+  echo "restarting although $busy: $max_wait_days days is the limit"
+fi
+
+echo "restarting $unit: $why"
+systemctl restart "$unit"
+sleep "${SETTLE_SECONDS:-30}"
+if ! systemctl is-active --quiet "$unit" || [ "$(running)" != "$installed" ]; then
+  echo "$unit did not come back on $installed" >&2
+  exit 1
+fi
+rm -f "$state/waiting-since"
+echo "restarted: $unit runs $installed"
+exit "$failed"
