@@ -57,3 +57,9 @@
   hosts: incus_hosts
   roles:
     - upkeep
+
+- name: One steady colour on the memory sticks
+  hosts: knight
+  tags: ram_lights
+  roles:
+    - ram_lights

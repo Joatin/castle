@@ -1,0 +1,12 @@
+# Managed by Ansible (castle, roles/ram_lights).
+[Unit]
+Description=Set the memory sticks' lights to one steady colour
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/sbin/modprobe -a i2c-i801 i2c-dev
+ExecStart=/usr/local/sbin/ram-lights {{ ram_lights_colour }}
+
+[Install]
+WantedBy=multi-user.target

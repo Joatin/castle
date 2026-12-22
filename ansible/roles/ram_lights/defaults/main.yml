@@ -1,0 +1,3 @@
+# One steady colour for every stick, RRGGBB. Deep blue: no green, below full
+# brightness, which would read as a lighter, electric blue.
+ram_lights_colour: "0000B0"

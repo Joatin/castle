@@ -1,0 +1,22 @@
+# The sticks forget the colour when power is cut, so a service sets it at boot.
+
+- name: Install the script
+  ansible.builtin.copy:
+    src: ram-lights
+    dest: /usr/local/sbin/ram-lights
+    mode: "0755"
+  register: ram_lights_script
+
+- name: Install its service
+  ansible.builtin.template:
+    src: ram-lights.service.j2
+    dest: /etc/systemd/system/ram-lights.service
+    mode: "0644"
+  register: ram_lights_unit
+
+- name: Set the colour now and at every boot
+  ansible.builtin.systemd:
+    name: ram-lights.service
+    enabled: true
+    state: "{{ 'restarted' if ram_lights_script is changed or ram_lights_unit is changed else 'started' }}"
+    daemon_reload: true

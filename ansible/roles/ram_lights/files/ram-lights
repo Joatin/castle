@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Set RGB memory sticks to one steady colour: ram-lights RRGGBB
+
+For sticks with an ENE light controller (knight: G.Skill Trident Z RGB DDR4) on
+an Intel SMBus. The addresses and registers are OpenRGB's (release 1.1,
+Controllers/ENESMBusController), without its desktop application.
+
+The same bus carries each stick's SPD, the chip the BIOS reads to start the
+memory. This never touches it (0x50-0x57, page select 0x36/0x37): it only talks
+to the light controllers' own addresses, writes a colour only to a chip that
+answers with the ENE signature and a firmware name listed below, and reads the
+colour back. Nothing is saved in the stick, so a power cut brings the factory
+rainbow back until this runs at boot.
+"""
+
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import re
+import sys
+
+SHARED = 0x77  # every stick answers here after power-on, until it is moved
+ADDRESSES = [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77,
+             0x4F, 0x66, 0x67, 0x39, 0x3A, 0x3B, 0x3C, 0x3D]
+NAME, MICRON, LED_COUNT = 0x1000, 0x1030, 0x1C02
+DIRECT, MODE, SPEED, DIRECTION, APPLY = 0x8020, 0x8021, 0x8022, 0x8023, 0x80A0
+SLOT, MOVE_TO = 0x80F8, 0x80F9
+STATIC = 1
+# Firmware name -> where its colours start.
+COLOURS = {"LED-0116": 0x8010, "DIMM_LED-0102": 0x8010, "DIMM_LED-0103": 0x8010,
+           "AUDA0-E6K5-0101": 0x8160}
+
+I2C_SLAVE, I2C_SMBUS = 0x0703, 0x0720
+WRITE, READ = 0, 1
+BYTE, BYTE_DATA, WORD_DATA = 1, 2, 3
+
+
+class Data(ctypes.Union):
+    _fields_ = [("byte", ctypes.c_uint8), ("word", ctypes.c_uint16), ("block", ctypes.c_uint8 * 34)]
+
+
+class Call(ctypes.Structure):
+    _fields_ = [("read_write", ctypes.c_uint8), ("command", ctypes.c_uint8),
+                ("size", ctypes.c_uint32), ("data", ctypes.POINTER(Data))]
+
+
+class Bus:
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR)
+
+    def _call(self, address, read_write, command, size, data):
+        assert address in ADDRESSES, f"refusing address {address:#x}"
+        fcntl.ioctl(self.fd, I2C_SLAVE, address)
+        fcntl.ioctl(self.fd, I2C_SMBUS, Call(read_write, command, size, ctypes.pointer(data)))
+        return data.byte
+
+    def answers(self, address):
+        try:
+            self._call(address, READ, 0, BYTE, Data())
+            return True
+        except OSError:
+            return False
+
+    def read(self, address, command):
+        return self._call(address, READ, command, BYTE_DATA, Data())
+
+    def write(self, address, command, value):
+        self._call(address, WRITE, command, BYTE_DATA, Data(byte=value))
+
+    def write_word(self, address, command, value):
+        self._call(address, WRITE, command, WORD_DATA, Data(word=value))
+
+
+def select(bus, address, register):
+    bus.write_word(address, 0x00, (register << 8 & 0xFF00) | register >> 8)
+
+
+def get(bus, address, register):
+    select(bus, address, register)
+    return bus.read(address, 0x81)
+
+
+def put(bus, address, register, value):
+    select(bus, address, register)
+    bus.write(address, 0x01, value)
+
+
+def text(bus, address, register):
+    raw = bytes(get(bus, address, register + i) for i in range(15))
+    return raw.split(b"\0")[0].decode("ascii", "replace")
+
+
+def spread_out(bus):
+    """Give each stick still on the shared address one of its own."""
+    free = iter(ADDRESSES)
+    for slot in range(8):
+        if not bus.answers(SHARED):
+            return
+        address = next((a for a in free if not bus.answers(a)), None)
+        if address is None:
+            return
+        put(bus, SHARED, SLOT, slot)
+        put(bus, SHARED, MOVE_TO, address << 1)
+
+
+def is_light_controller(bus, address):
+    if not bus.answers(address):
+        return False
+    try:
+        return (all(bus.read(address, 0xA0 + i) == i for i in range(16))
+                and text(bus, address, MICRON) != "Micron")
+    except OSError:
+        return False
+
+
+def paint(bus, address, rgb):
+    """Set one stick; what went wrong, or None."""
+    name = text(bus, address, NAME)
+    if name not in COLOURS:
+        return f"unknown firmware {name!r}, left alone"
+    leds = get(bus, address, LED_COUNT)
+    if not 1 <= leds <= 10:
+        return f"{name} says it has {leds} lights, left alone"
+    red, green, blue = rgb
+    want = [red, blue, green] * leds  # the chip's order
+    for i, value in enumerate(want):
+        put(bus, address, COLOURS[name] + i, value)
+    for register, value in ((MODE, STATIC), (SPEED, 0), (DIRECTION, 0), (APPLY, 1), (DIRECT, 0), (APPLY, 1)):
+        put(bus, address, register, value)
+    have = [get(bus, address, COLOURS[name] + i) for i in range(len(want))]
+    if have != want or get(bus, address, MODE) != STATIC:
+        return f"{name} did not keep the colour"
+    print(f"ram-lights: {address:#x} {name}, {leds} lights set")
+    return None
+
+
+def run(bus, rgb):
+    spread_out(bus)
+    sticks = [a for a in ADDRESSES if is_light_controller(bus, a)]
+    problems = [] if sticks else ["no RGB memory found"]
+    for address in sticks:
+        problem = paint(bus, address, rgb)
+        if problem:
+            problems.append(f"{address:#x}: {problem}")
+    for problem in problems:
+        print(f"ram-lights: {problem}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def main():
+    if len(sys.argv) != 2 or not re.fullmatch("[0-9a-fA-F]{6}", sys.argv[1]):
+        sys.exit(__doc__)
+    for name in sorted(Path("/sys/bus/i2c/devices").glob("i2c-*/name")):
+        if name.read_text().startswith("SMBus I801"):
+            return run(Bus(f"/dev/{name.parent.name}"), bytes.fromhex(sys.argv[1]))
+    sys.exit("ram-lights: no Intel SMBus")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
