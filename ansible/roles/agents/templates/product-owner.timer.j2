@@ -1,0 +1,9 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=The AI product owner, every night
+
+[Timer]
+OnCalendar=*-*-* 01:15:00 {{ timezone }}
+
+[Install]
+WantedBy=timers.target

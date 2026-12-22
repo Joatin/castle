@@ -1,0 +1,12 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Start a session when the owner comments on a proposal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=REPO={{ agents_repo }} OWNER_ID={{ agents_owner_github_id }} SLOTS={{ agents_proposal_slots }} MIN_FREE_MB={{ agents_proposal_min_free_mb }}
+Environment=MINTER_URL=http://agent-minter:{{ agent_access_port | default(8080) }}/github-token
+ExecStart=/usr/local/bin/proposal-listener
+TimeoutStartSec=300

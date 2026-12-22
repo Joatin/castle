@@ -5,7 +5,11 @@ agents_home: /home/agent
 # Where the role keeps files on the host before pushing them into the container.
 agents_host_dir: /var/lib/castle/agents
 
+# chromium and the fonts: the AI product owner looks at screens and draws mockups.
 agents_packages:
+  - chromium
+  - fonts-inter
+  - fonts-noto-color-emoji
   - git
   - git-lfs
   - gh
@@ -61,6 +65,17 @@ agents_hostname: flowion-agents
 agents_pretty_hostname: Flowion Agents
 agents_capacity: 6
 
+# The AI product owner (Flowion's skills propose and build-proposal). It writes
+# proposals as GitHub issues at night; a comment by this account, and no other,
+# starts a session. The numeric id cannot be renamed: gh api users/<login>.
+agents_owner_github_id: 1648214
+agents_proposals_per_night: 3
+# None are written while this many wait for the owner.
+agents_proposals_open: 10
+# Sessions started by comments, at once, and the memory one must find free.
+agents_proposal_slots: 2
+agents_proposal_min_free_mb: 3000
+
 # The repository the agents work on.
 agents_repo: flowionab/flowion
 agents_repo_dir: "{{ agents_home }}/git/flowion"
@@ -73,3 +88,10 @@ agents_github_token_file: ~/.config/castle/agents-github-token
 # - the owner's own Claude instructions, so the agents work the way the owner
 #   likes. Appended to the knight-specific instructions if the file exists.
 agents_owner_claude_md: ~/.claude/CLAUDE.md
+
+agents_proposal_units:
+  - proposal-listener.service
+  - proposal-listener.timer
+  - proposal-session@.service
+  - product-owner.service
+  - product-owner.timer

@@ -1,0 +1,11 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Look for the owner's comments on proposals every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

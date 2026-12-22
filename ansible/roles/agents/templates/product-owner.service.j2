@@ -1,0 +1,16 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=The AI product owner writes tonight's proposals
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ agents_user }}
+WorkingDirectory={{ agents_repo_dir }}
+Environment=HOME={{ agents_home }}
+Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=REPO_DIR={{ agents_repo_dir }} MAX_NEW={{ agents_proposals_per_night }} MAX_OPEN={{ agents_proposals_open }}
+ExecStart=/usr/local/bin/proposal-session nightly
+OOMPolicy=continue
+# Before claude-upkeep's 04:00 and the container restarts of 04:30.
+RuntimeMaxSec=150min

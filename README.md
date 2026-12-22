@@ -174,6 +174,24 @@ ssh root@192.168.10.80 'agents-idle; journalctl -u claude-upkeep -n 20'   # why 
 sudo systemctl list-timers 'rack-*'; journalctl -u rack-restarts -n 20     # on knight
 ```
 
+## The AI product owner
+
+Flowion's ideas arrive as GitHub issues, and the owner's comment starts the work (`roles/agents`):
+
+- **`product-owner.timer`**, 01:15: a session walks journeys and writes at most 3 proposals, none
+  while 10 are open (Flowion's skill `propose`). A failed night opens an issue saying so.
+- **`proposal-listener.timer`**, every minute: a new comment **by the owner's account** on an open
+  issue labelled `proposal` starts `proposal-session@<issue>.service` (skill `build-proposal`), or
+  continues that issue's session. Two at once, and only with 3 GB of memory free; it waits otherwise.
+  Eyes on the comment = seen, rocket = started. The owner closing the issue stops the session.
+  An issue labelled `built-elsewhere` is left alone.
+
+```sh
+ssh root@192.168.10.80 'journalctl -u proposal-listener -n 20; systemctl list-units "proposal-session@*"'
+ssh root@192.168.10.80 'systemctl start --no-block product-owner'        # a night's run, now
+ssh root@192.168.10.80 'systemctl disable --now product-owner.timer proposal-listener.timer'   # off
+```
+
 ## Production access for the agents (Flowion ADR-0472)
 
 `roles/agent_access` gives the agents short-lived production tokens without a

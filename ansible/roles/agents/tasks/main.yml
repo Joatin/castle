@@ -85,7 +85,7 @@
     src: "{{ item }}"
     dest: "{{ agents_host_dir }}/{{ item }}"
     mode: "0755"
-  loop: [agents-idle, claude-upkeep]
+  loop: [agents-idle, claude-upkeep, proposal-listener, proposal-session]
 
 - name: Copy bazelisk, yq, helm and the configuration into the container when they differ
   ansible.builtin.shell: |
@@ -106,6 +106,8 @@
     push {{ agents_host_dir }}/helm         /usr/local/bin/helm                        root 0755
     push {{ agents_host_dir }}/agents-idle  /usr/local/bin/agents-idle                 root 0755
     push {{ agents_host_dir }}/claude-upkeep /usr/local/bin/claude-upkeep              root 0755
+    push {{ agents_host_dir }}/proposal-listener /usr/local/bin/proposal-listener      root 0755
+    push {{ agents_host_dir }}/proposal-session /usr/local/bin/proposal-session        root 0755
     push {{ agents_host_dir }}/bazelrc      {{ agents_home }}/.bazelrc                 {{ agents_user }} 0644
     push {{ agents_host_dir }}/CLAUDE.md    {{ agents_home }}/.claude/CLAUDE.md        {{ agents_user }} 0644
     push {{ agents_host_dir }}/settings.json {{ agents_home }}/.claude/settings.json   {{ agents_user }} 0644
@@ -309,4 +311,38 @@
     executable: /bin/bash
   register: agents_upkeep
   changed_when: "'changed=1' in agents_upkeep.stdout"
+  when: agents_claude_login.rc == 0
+
+- name: Render the AI product owner's services and timers
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ agents_host_dir }}/{{ item }}"
+    mode: "0644"
+  loop: "{{ agents_proposal_units }}"
+
+# A changed unit never stops a session: only the timers are restarted.
+- name: The AI product owner (product-owner.timer) and the owner's answers (proposal-listener.timer)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ agents_container }}
+    changed=0
+    for f in {{ agents_proposal_units | join(' ') }}; do
+      want="$(sha256sum "{{ agents_host_dir }}/$f" | cut -d' ' -f1)"
+      have="$(incus exec "$c" -- sh -c "sha256sum '/etc/systemd/system/$f' 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode 0644 "{{ agents_host_dir }}/$f" "$c/etc/systemd/system/$f" < /dev/null
+        changed=1
+      fi
+    done
+    if [ "$changed" = 1 ]; then
+      incus exec "$c" -- install -d -o {{ agents_user }} -g {{ agents_user }} /var/lib/proposal-sessions
+      incus exec "$c" -- systemctl daemon-reload
+      incus exec "$c" -- systemctl enable proposal-listener.timer product-owner.timer
+      incus exec "$c" -- systemctl restart proposal-listener.timer product-owner.timer
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: agents_proposals
+  changed_when: "'changed=1' in agents_proposals.stdout"
   when: agents_claude_login.rc == 0

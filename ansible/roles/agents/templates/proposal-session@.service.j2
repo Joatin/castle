@@ -1,0 +1,15 @@
+# Managed by Ansible (castle, roles/agents). Started by proposal-listener.
+[Unit]
+Description=Claude Code on proposal %i
+After=network-online.target
+
+[Service]
+User={{ agents_user }}
+WorkingDirectory={{ agents_repo_dir }}
+Environment=HOME={{ agents_home }}
+Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=REPO_DIR={{ agents_repo_dir }}
+ExecStart=/usr/local/bin/proposal-session issue %i
+# Out of memory kills one process, usually a build, not the session.
+OOMPolicy=continue
+RuntimeMaxSec=12h

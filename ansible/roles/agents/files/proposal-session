@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# Managed by Ansible (castle, roles/agents).
+"""Runs one Claude Code session to its end, as the agent user.
+
+proposal-session issue <number>   the owner's comment on a proposal (proposal-listener)
+proposal-session nightly          the AI product owner looks for new proposals
+
+The work itself is described in Flowion's skills build-proposal and propose.
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+REPO_DIR = os.environ["REPO_DIR"]
+JOBS = os.environ.get("STATE_DIR", "/var/lib/proposal-listener")
+DONE = os.environ.get("DONE_DIR", "/var/lib/proposal-sessions")
+MAX_NEW = int(os.environ.get("MAX_NEW", "3"))
+MAX_OPEN = int(os.environ.get("MAX_OPEN", "10"))
+CLAUDE = os.environ.get("CLAUDE", HOME + "/.local/bin/claude")
+
+
+def git(*arguments):
+    subprocess.run(["git", "-C", REPO_DIR] + list(arguments), check=True, stdin=subprocess.DEVNULL)
+
+
+def worktree(name):
+    """The session's own checkout. Kept between comments; made again if removed."""
+    path = os.path.join(REPO_DIR, ".claude/worktrees", name)
+    git("fetch", "--quiet", "origin", "main")
+    if not os.path.exists(os.path.join(path, ".git")):
+        git("worktree", "prune")
+        git("worktree", "add", "--detach", path, "origin/main")
+    return path
+
+
+def has_skill(where, name):
+    """Without its skill the session would make something up from the name."""
+    if not os.path.exists(os.path.join(where, ".claude/skills", name, "SKILL.md")):
+        sys.exit("%s has no skill %s" % (where, name))
+
+
+def claude(where, prompt, *arguments):
+    command = [CLAUDE, "--print", "--permission-mode", "bypassPermissions"] + list(arguments)
+    return subprocess.run(command, cwd=where, input=prompt, text=True).returncode
+
+
+def issue(number):
+    with open(os.path.join(JOBS, "job-%s.json" % number)) as file:
+        job = json.load(file)
+    where = worktree("proposal-" + number)
+    has_skill(where, "build-proposal")
+    known = glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, job["session"]))
+    session = ["--resume" if known else "--session-id", job["session"]]
+    prompt = "/build-proposal %s\n\nThe owner's new comment%s on issue %s, checked by the listener:\n" % (
+        number, "" if len(job["comments"]) == 1 else "s", number)
+    for comment in job["comments"]:
+        prompt += "\n--- comment %s\n%s\n" % (comment["id"], comment["body"])
+    code = claude(where, prompt, "--name", "proposal " + number, *session)
+    if code == 0:
+        with open(os.path.join(DONE, job["run"]), "w"):
+            pass
+    return code
+
+
+def nightly():
+    listed = subprocess.run(
+        ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "number"],
+        cwd=REPO_DIR, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout
+    waiting = len(json.loads(listed))
+    allowed = min(MAX_NEW, MAX_OPEN - waiting)
+    if allowed <= 0:
+        print("%d proposals are open, the limit is %d: none written tonight" % (waiting, MAX_OPEN))
+        return 0
+    where = worktree("product-owner-nightly")
+    # Nothing here is ever kept: the night starts from what is on main now.
+    subprocess.run(["git", "-C", where, "checkout", "--quiet", "--force", "--detach", "origin/main"], check=True)
+    has_skill(where, "propose")
+    return claude(where, "/propose %d" % allowed, "--name", "product owner")
+
+
+if __name__ == "__main__":
+    sys.exit(issue(sys.argv[2]) if sys.argv[1] == "issue" else nightly())

@@ -17,6 +17,13 @@ for session in $(pgrep -u "$user" -f -- '--print --sdk-url' || true); do
     exit 1
   fi
 done
+# The product owner's sessions are no Remote Control children, and may wait on a
+# build for longer than the quiet minutes.
+units="$(systemctl list-units --plain --no-legend --state=active,activating 'proposal-session@*' product-owner.service | cut -d' ' -f1 | xargs)"
+if [ -n "$units" ]; then
+  echo "busy: $units"
+  exit 1
+fi
 recent="$(find "$home/.claude/projects" -name '*.jsonl' -mmin "-$quiet_minutes" -print -quit 2>/dev/null || true)"
 if [ -n "$recent" ]; then
   echo "busy: a transcript was written in the last $quiet_minutes minutes"

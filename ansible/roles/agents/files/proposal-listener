@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+# Managed by Ansible (castle, roles/agents).
+"""Starts a Claude Code session when the owner comments on a proposal issue.
+
+One pass, run every minute by proposal-listener.timer. A proposal is an open
+issue with the label `proposal`. Only a comment whose author is OWNER_ID counts:
+every agent here can write on an issue, and none may start its own idea. The
+session is proposal-session@<issue>.service (files/proposal-session); what it
+does is Flowion's skill build-proposal.
+
+Seen on the issue: eyes on the comment = read, rocket = a session started, and
+a comment when a session keeps failing. A failed night run becomes an issue.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+import uuid
+
+REPO = os.environ["REPO"]
+OWNER_ID = int(os.environ["OWNER_ID"])
+SLOTS = int(os.environ["SLOTS"])
+MIN_FREE_MB = int(os.environ["MIN_FREE_MB"])
+MINTER = os.environ["MINTER_URL"]
+API = os.environ.get("GITHUB_API", "https://api.github.com")
+STATE = os.environ.get("STATE_DIR", "/var/lib/proposal-listener")
+# Written by the session's own user: a marker that a run ended well.
+DONE = os.environ.get("DONE_DIR", "/var/lib/proposal-sessions")
+ATTEMPTS = 3
+RETRY_AFTER = 600
+ELSEWHERE = "built-elsewhere"  # another machine's session answers this issue
+
+
+def token():
+    with urllib.request.urlopen(MINTER, timeout=20) as answer:
+        return answer.read().decode().strip()
+
+
+def github(auth, method, path, body=None):
+    request = urllib.request.Request(
+        "%s/repos/%s/%s" % (API, REPO, path),
+        json.dumps(body).encode() if body is not None else None,
+        {"Authorization": "Bearer " + auth, "Accept": "application/vnd.github+json",
+         "User-Agent": "proposal-listener"}, method=method)
+    with urllib.request.urlopen(request, timeout=20) as answer:
+        return json.loads(answer.read() or b"null")
+
+
+def unit(issue):
+    return "proposal-session@%s.service" % issue
+
+
+def systemctl(*arguments):
+    return subprocess.run(["systemctl"] + list(arguments), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def running(issue):
+    return systemctl("is-active", unit(issue)) in ("active", "activating", "deactivating")
+
+
+def free_mb():
+    with open("/proc/meminfo") as file:
+        for line in file:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    raise RuntimeError("no MemAvailable")
+
+
+def save(path, value):
+    with open(path + ".new", "w") as file:
+        json.dump(value, file, indent=1)
+    os.replace(path + ".new", path)
+
+
+def stamp(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
+
+
+def react(auth, comment, content):
+    """Decoration only: a refused reaction must not hold up the work."""
+    try:
+        github(auth, "POST", "issues/comments/%s/reactions" % comment, {"content": content})
+    except OSError as error:
+        print("reaction on %s: %s" % (comment, error), file=sys.stderr)
+
+
+def listen(auth, state):
+    """Queue the owner's new comments. A comment is handled once, by its id."""
+    # Two minutes of overlap: GitHub's list may lag, and ids remove the doubles.
+    page, since = 1, stamp(state["cursor"] - 120)
+    started = time.time()
+    while True:
+        comments = github(auth, "GET", "issues/comments?sort=created&direction=asc&per_page=100"
+                          "&since=%s&page=%d" % (since, page))
+        for comment in comments:
+            if comment["user"]["id"] != OWNER_ID or comment["id"] in state["handled"]:
+                continue
+            if comment["created_at"] < stamp(state["first"]):
+                continue  # an old comment, edited now
+            issue = github(auth, "GET", "issues/" + comment["issue_url"].rsplit("/", 1)[1])
+            labels = [label["name"] for label in issue["labels"]]
+            if (issue["state"] == "open" and "pull_request" not in issue
+                    and "proposal" in labels and ELSEWHERE not in labels):
+                number = str(issue["number"])
+                job = state["jobs"].setdefault(number, {
+                    "session": str(uuid.uuid4()), "waiting": [], "run": None})
+                job["waiting"].append({"id": comment["id"], "body": comment["body"]})
+                react(auth, comment["id"], "eyes")
+                print("issue %s: comment %s queued" % (number, comment["id"]))
+            state["handled"].append(comment["id"])
+        if len(comments) < 100:
+            break
+        page += 1
+    state["handled"] = state["handled"][-1000:]
+    state["cursor"] = started
+
+
+def settle(auth, number, job, now):
+    """Look at a run that is no longer running: done, to retry, or given up."""
+    run = job["run"]
+    if run is None or running(number):
+        return
+    marker = os.path.join(DONE, run["id"])
+    if os.path.exists(marker):
+        job["run"] = None
+        print("issue %s: run %s done" % (number, run["id"]))
+    elif run["attempts"] < ATTEMPTS:
+        if now - run["started"] > RETRY_AFTER * run["attempts"]:
+            run["due"] = True
+    elif not run.get("told"):
+        github(auth, "POST", "issues/%s/comments" % number, {"body": (
+            "I couldn't finish this: the session on knight stopped %d times. Nothing more happens "
+            "until you comment again.\n\n<sub>Log on knight's agents container: "
+            "`journalctl -u %s`</sub>" % (ATTEMPTS, unit(number)))})
+        run["told"] = True
+    elif job["waiting"]:
+        job["run"] = None  # the owner commented again: a fresh start
+
+
+def stop_closed(auth, state):
+    """The owner closing an issue says no, also to a session at work on it."""
+    for number, job in state["jobs"].items():
+        if job["run"] is None and not job["waiting"]:
+            continue
+        issue = github(auth, "GET", "issues/" + number)
+        if issue["state"] == "closed" and (issue.get("closed_by") or {}).get("id") == OWNER_ID:
+            if running(number):
+                systemctl("stop", unit(number))
+            job["run"], job["waiting"] = None, []
+            print("issue %s: closed by the owner, stopped" % number)
+
+
+def report_bad_night(auth):
+    """A night that failed looks like a night without ideas, so say it."""
+    if systemctl("is-failed", "product-owner.service") != "failed":
+        return
+    github(auth, "POST", "issues", {
+        "title": "The product owner's night run failed", "labels": ["product-owner-failed"],
+        "body": "It stopped before it was done, so proposals may be missing. It tries again "
+                "tomorrow night.\n\n<sub>Log on knight's agents container: "
+                "`journalctl -u product-owner`</sub>"})
+    systemctl("reset-failed", "product-owner.service")
+    print("the night run failed: told on GitHub")
+
+
+def start(auth, state, now):
+    busy = sum(1 for number in state["jobs"] if running(number))
+    for number, job in state["jobs"].items():
+        run = job["run"]
+        due = bool(run and run.get("due")) or (run is None and bool(job["waiting"]))
+        if not due or running(number):
+            continue
+        if busy >= SLOTS:
+            print("issue %s waits: %d sessions running" % (number, busy))
+            continue
+        free = free_mb()
+        if free < MIN_FREE_MB:
+            print("issue %s waits: %d MB free, needs %d" % (number, free, MIN_FREE_MB))
+            continue
+        if run is None:
+            run = job["run"] = {"id": "%s-%d" % (number, int(now)), "attempts": 0,
+                                "comments": job["waiting"]}
+            job["waiting"] = []
+        run.update(attempts=run["attempts"] + 1, started=now, due=False)
+        save(os.path.join(STATE, "job-%s.json" % number), {
+            "issue": number, "session": job["session"], "run": run["id"],
+            "comments": run["comments"]})
+        save(os.path.join(STATE, "state.json"), state)
+        systemctl("reset-failed", unit(number))
+        systemctl("start", "--no-block", unit(number))
+        if run["attempts"] == 1:
+            for comment in run["comments"]:
+                react(auth, comment["id"], "rocket")
+        print("issue %s: started %s, attempt %d" % (number, run["id"], run["attempts"]))
+        busy += 1
+        break  # one a minute: the next pass sees the memory this one took
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    path, now = os.path.join(STATE, "state.json"), time.time()
+    try:
+        with open(path) as file:
+            state = json.load(file)
+    except FileNotFoundError:
+        # The first pass: comments older than this were answered by hand.
+        state = {"first": now, "cursor": now, "handled": [], "jobs": {}}
+    auth = token()
+    listen(auth, state)
+    save(path, state)
+    for number, job in state["jobs"].items():
+        settle(auth, number, job, now)
+    stop_closed(auth, state)
+    start(auth, state, now)
+    save(path, state)
+    report_bad_night(auth)
+
+
+if __name__ == "__main__":
+    main()

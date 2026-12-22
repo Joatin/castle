@@ -7,7 +7,8 @@
 build --config=knight
 
 # Up to six agents share 12 GiB: cap each Bazel server's heap. A server peaked
-# at 380 MB analysing //services/... (2026-12-18), so keep it warm for 3 hours:
-# a cold analysis costs about a minute, a warm one about a second.
+# at 380 MB analysing //services/... (2026-12-18), but three of them held 9.5 GB
+# on 2026-12-22, with little left for a new session. So an idle server leaves
+# after 30 minutes; the next build then pays about a minute of analysis.
 startup --host_jvm_args=-Xmx2g
-startup --max_idle_secs=10800
+startup --max_idle_secs=1800
