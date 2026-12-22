@@ -99,6 +99,18 @@
       changed=1
     fi
     unit="$(incus exec "$c" -- cat {{ gha_runner_dir }}/.service)"
+    # A build that runs the container out of memory loses that one process, not
+    # the runner: the systemd default stopped the whole service and left it down
+    # (2026-12-22, `knight` was offline until the container restarted). A
+    # reload applies this without touching a running job.
+    want="$(printf '[Service]\nOOMPolicy=continue\nRestart=on-failure\nRestartSec=10')"
+    dropin="/etc/systemd/system/$unit.d/oom.conf"
+    if [ "$(incus exec "$c" -- cat "$dropin" 2>/dev/null || true)" != "$want" ]; then
+      incus exec "$c" -- mkdir -p "$(dirname "$dropin")"
+      printf '%s\n' "$want" | incus exec "$c" -- sh -c "cat > '$dropin'"
+      incus exec "$c" -- systemctl daemon-reload
+      changed=1
+    fi
     incus exec "$c" -- systemctl is-enabled --quiet "$unit" || { incus exec "$c" -- systemctl enable "$unit"; changed=1; }
     incus exec "$c" -- systemctl is-active --quiet "$unit" || { incus exec "$c" -- systemctl start "$unit"; changed=1; }
     {% if gha_runner_tools is defined and 'env_changed=1' in gha_runner_tools.stdout %}
