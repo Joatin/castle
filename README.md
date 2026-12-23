@@ -214,7 +214,8 @@ in **agent-minter**, a small container of its own:
   (`/etc/castle/agentlink.nft`). The minter's own firewall admits 10.77.0.3 on
   port 8080 and lets out only DNS, DHCP and HTTPS.
 - **What it serves:** `/google-token` (flowion-knight-agent, 1 h; kubectl's
-  kubeconfig asks for it), `/grafana-token` (1 h), `/github-token` (knight's own
+  kubeconfig asks for it), `/grafana-token` (1 h), `/staff-assertion` (5 min, new
+  each time; traded at the staff service, flowion ADR-0487), `/github-token` (knight's own
   App, once set up), `/appstore-token` (App Store Connect, 19 min, once set
   up), `/jwks` (the public key) and `/healthz`. Its log
   (`journalctl -u agent-minter`) has paths and outcomes, never a token.
