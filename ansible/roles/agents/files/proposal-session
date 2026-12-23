@@ -66,19 +66,21 @@ def issue(number):
 
 
 def nightly():
-    listed = subprocess.run(
-        ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "number"],
-        cwd=REPO_DIR, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout
-    waiting = len(json.loads(listed))
-    allowed = min(MAX_NEW, MAX_OPEN - waiting)
-    if allowed <= 0:
-        print("%d proposals are open, the limit is %d: none written tonight" % (waiting, MAX_OPEN))
+    listed = json.loads(subprocess.run(
+        ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "labels"],
+        cwd=REPO_DIR, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout)
+    # Each kind has its own limit: undecided features never hold back a fix.
+    fixes = sum(any(label["name"] == "fix" for label in issue["labels"]) for issue in listed)
+    features = len(listed) - fixes
+    more_features, more_fixes = (max(0, min(MAX_NEW, MAX_OPEN - n)) for n in (features, fixes))
+    print("open: %d features and %d fixes, limit %d of each" % (features, fixes, MAX_OPEN), flush=True)
+    if not more_features and not more_fixes:
         return 0
     where = worktree("product-owner-nightly")
     # Nothing here is ever kept: the night starts from what is on main now.
     subprocess.run(["git", "-C", where, "checkout", "--quiet", "--force", "--detach", "origin/main"], check=True)
     has_skill(where, "propose")
-    return claude(where, "/propose %d" % allowed, "--name", "product owner")
+    return claude(where, "/propose %d features and %d fixes" % (more_features, more_fixes), "--name", "product owner")
 
 
 if __name__ == "__main__":

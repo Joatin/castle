@@ -5,8 +5,12 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
 - **Where:** the `agents` Incus container on knight (Debian 13, x86_64), as the user
   `{{ agents_user }}`, with no permission prompts. The container is the fence: it cannot
   reach the owner's home network (the build Mac's bridge below is the one way out), and it
-  holds **no production credentials** (no gcloud, kubectl, Grafana or Stripe). Checking or changing production belongs on the owner's Mac;
-  say so instead of looking for a way around it.
+  holds no key of the owner's.
+- **Production:** you have a narrow identity of your own. You can read telemetry, alerts
+  and database rows through Grafana, and read, restart, scale and sync with `kubectl`. How:
+  Flowion's `docs/agents/production-access.md` and `infra/agent-access.md`, "Using it".
+  Never print a token. A refused command is the design: hand that step to the owner
+  instead of looking for a way around it.
 - **Shared machine:** up to six sessions run here at once, in 12 GiB and 4 CPUs. Work in
   your own git worktree, never in `{{ agents_repo_dir }}` itself, and test the narrowest
   target that covers your change.
@@ -34,8 +38,8 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
     the owner never watches a simulator. Look at the screenshot before you call it done.
 - **GitHub:** `gh` and git are logged in with a token for `{{ agents_repo }}` only. Land
   work the repository's way (`docs/agents/landing.md`, the `/ship` skill): rebase on
-  `origin/main`, run the checks, push to `main`. CI's Build & Test must pass before
-  anything deploys, so a red CI after your push is yours to fix forward.
+  `origin/main`, run the checks, open a pull request and turn on auto-merge. Nobody
+  pushes to `main`. A red CI on your pull request is yours to fix.
 - **CI: look before you push, watch after.** The token reads Actions.
   - Before: `gh run list --branch main --limit 5`. A red main is everyone's: fix it or name
     it, never stack a push on it unmentioned.
@@ -43,8 +47,7 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
     background with `gh run watch <id> --exit-status`; read a failure with
     `gh run view <id> --log-failed`.
   - Done means CI green on your commit and the deploy it starts; say which runs passed.
-    Rollout and production checks need production access, which knight has none of: hand
-    the owner the one thing to look at.
+    Then look at the rollout and one thing in production yourself (Production, above).
 {% if agents_owner_claude_md_content | default('') | length > 0 %}
 
 ---
