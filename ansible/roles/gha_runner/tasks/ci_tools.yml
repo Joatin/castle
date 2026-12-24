@@ -37,36 +37,32 @@
         #
         # The client can also be gone while the server still runs its command:
         # on 2026-12-21 a cancelled job's command sat in the server for 13 hours
-        # waiting on NativeLink, and every later job queued behind it. The server
-        # logs "Starting command <id>" and "Finished command <id>", so a command
-        # started and never finished, with no job running, is a leftover too.
+        # waiting on NativeLink, and every later job queued behind it. So ask the
+        # server: --noblock_for_lock refuses at once when a command is running.
+        # Never read java.log for this. Bazel holds back its last lines until it
+        # next runs or stops, so every idle server looked busy and was stopped
+        # before every job (30-60 s each, found 2026-12-24).
         u="$(id -u)"
+        ws="${CI_WORKSPACE:-$HOME/actions-runner/_work/flowion/flowion}"
         left="$(pgrep -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' || true)"
-        open=0
-        for log in "$HOME"/.cache/bazel/_bazel_runner/*/java.log; do
-          [ -r "$log" ] || continue
-          # Only a server that is alive can hold a command. A dead one's log
-          # keeps its unfinished command for ever, and counting it stopped the
-          # healthy, warm server before every job (found 2026-12-24).
-          base="${log%/java.log}"
-          pid="$(cat "$base/server/server.pid.txt" 2>/dev/null || true)"
-          [ -n "$pid" ] && cat "${PROC:-/proc}/$pid/cmdline" 2>/dev/null | tr '\0' '\n' | grep -qF -- "$base" || continue
-          n="$(awk '/registerCommand\] Starting command/ {s[$(NF-3)]=1}
-                    /RunningCommand.close\] Finished command/ {delete s[$(NF-3)]}
-                    END {n=0; for (k in s) n++; print n}' "$log")"
-          open=$((open + n))
-        done
-        [ -z "$left" ] && [ "$open" -eq 0 ] && exit 0
-        echo "ci-job-started: stopping Bazel left by a cancelled job (clients: $(echo "$left" | tr "\n" " "); server commands still open: $open)"
-        if [ -n "$left" ]; then
-          pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
-          sleep 3
-          pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
+        server="$(pgrep -u "$u" -f '^bazel[(]' || true)"
+        [ -z "$left" ] && [ -z "$server" ] && exit 0
+        why="a client is still running"
+        if [ -z "$left" ]; then
+          # In the workspace, whose .bazelrc.user holds the startup options the
+          # server was started with: with others Bazel would restart it.
+          said="$(cd "$ws" && timeout 20 bazelisk --noblock_for_lock info server_pid 2>&1)" && rc=0 || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            echo "ci-job-started: Bazel is idle and warm; keeping it"
+            exit 0
+          fi
+          why="it did not answer as idle (exit $rc): $(echo "$said" | tail -n 1 | cut -c1-200)"
         fi
-        # The server is running the orphaned command; this job pays one cold
-        # analysis instead of waiting on its lock.
+        echo "ci-job-started: stopping Bazel left by a cancelled job: $why"
+        pkill -TERM -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
         pkill -TERM -u "$u" -f '^bazel[(]' 2>/dev/null || true
         sleep 3
+        pkill -KILL -u "$u" -f '(/bin/bazel|bazelisk|^bazel) ' 2>/dev/null || true
         pkill -KILL -u "$u" -f '^bazel[(]' 2>/dev/null || true
         exit 0
     - name: runner.env
