@@ -45,6 +45,12 @@
         open=0
         for log in "$HOME"/.cache/bazel/_bazel_runner/*/java.log; do
           [ -r "$log" ] || continue
+          # Only a server that is alive can hold a command. A dead one's log
+          # keeps its unfinished command for ever, and counting it stopped the
+          # healthy, warm server before every job (found 2026-12-24).
+          base="${log%/java.log}"
+          pid="$(cat "$base/server/server.pid.txt" 2>/dev/null || true)"
+          [ -n "$pid" ] && cat "${PROC:-/proc}/$pid/cmdline" 2>/dev/null | tr '\0' '\n' | grep -qF -- "$base" || continue
           n="$(awk '/registerCommand\] Starting command/ {s[$(NF-3)]=1}
                     /RunningCommand.close\] Finished command/ {delete s[$(NF-3)]}
                     END {n=0; for (k in s) n++; print n}' "$log")"
