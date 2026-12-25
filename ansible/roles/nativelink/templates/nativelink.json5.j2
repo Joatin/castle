@@ -129,6 +129,14 @@
             // An action killed for memory runs again with twice the
             // reservation (up to the whole worker) instead of failing the build.
             memory_escalation: {},
+            // An action too big for the room left lets smaller ones past, and on
+            // one busy worker that room never opens: a gateway compile waited
+            // 440 s that way (2026-12-25). After hold_after_s of being passed
+            // over, the worker takes nothing new until it fits.
+            reservation_hold: {
+              hold_after_s: {{ nativelink_hold_after_s | int }},
+              max_hold_s: {{ nativelink_max_hold_s | int }},
+            },
           },
         },
       },

@@ -149,12 +149,24 @@ nativelink_cold_start_memory_kb: 2097152
 # syn compile in the 16-core class and ran it alone while 200 actions waited
 # (a cold build took 712 s at load 8). Oversubscribed CPU only time-slices;
 # memory is what kills, and max_inflight_tasks caps the count.
+# The steps are close together since 2026-12-25. With 0.5/2/4/8/14 a compile
+# that peaked at 1.9 GB reserved 4 GiB, and one over 8 GiB took 14 and ran almost
+# alone: 14-15 of 15 GiB were reserved while 2-6 GiB were used, 1-7 actions ran
+# with tens queued, and CI spent 71-88% of its time waiting. The 20% headroom is
+# added before the rounding, so a closer step does not take it away.
+# Keep the names that exist: the saved hints refer to them.
 nativelink_size_classes:
-  - { name: small,  memory_kb: 524288 }    # 512 MiB
-  - { name: medium, memory_kb: 2097152 }   # 2 GiB
-  - { name: large,  memory_kb: 4194304 }   # 4 GiB
-  - { name: xlarge, memory_kb: 8388608 }   # 8 GiB
-  - { name: whole,  memory_kb: 14680064 }  # 14 GiB, 1 GiB under the worker's budget
+  - { name: small,    memory_kb: 524288 }    # 512 MiB
+  - { name: small-1,  memory_kb: 1048576 }   # 1 GiB
+  - { name: small-2,  memory_kb: 1572864 }   # 1.5 GiB
+  - { name: medium,   memory_kb: 2097152 }   # 2 GiB
+  - { name: medium-3, memory_kb: 3145728 }   # 3 GiB
+  - { name: large,    memory_kb: 4194304 }   # 4 GiB
+  - { name: large-6,  memory_kb: 6291456 }   # 6 GiB
+  - { name: xlarge,   memory_kb: 8388608 }   # 8 GiB
+  - { name: xlarge-10, memory_kb: 10485760 } # 10 GiB
+  - { name: xlarge-12, memory_kb: 12582912 } # 12 GiB
+  - { name: whole,    memory_kb: 14680064 }  # 14 GiB, 1 GiB under the worker's budget
 # Longest an action may run: Bazel's "eternal" test timeout.
 nativelink_max_action_timeout_s: 3600
 # What the worker advertises. 1 GiB under nativelink's memory limit above:
