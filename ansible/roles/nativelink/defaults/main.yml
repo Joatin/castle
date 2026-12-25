@@ -99,6 +99,8 @@ nativelink_worker_timeout_s: 660
 # How long a queued action may be passed over by smaller ones before the worker
 # is held for it, and the longest one hold lasts (reservation_hold, off in
 # NativeLink by default). Holding costs the slots that stand empty while running
-# actions finish, so not from the first miss.
-nativelink_hold_after_s: 20
+# actions finish, so not from the first miss, and well past an ordinary queue:
+# at 20 s, which everything in a long queue has waited, the worker was held
+# 55-66% of three busy hours (2026-12-25).
+nativelink_hold_after_s: 180
 nativelink_max_hold_s: 300
