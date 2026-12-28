@@ -39,6 +39,8 @@ rack_telemetry_container_journals:
     - nativelink-unjam.service
     - ssh.service
   agents:
+    # The incident agent's launcher and worker: events only, never evidence.
+    - incident-worker.service
     # The build Mac's tunnel and the agents' git/ssh traffic land in ssh.service.
     - ssh.service
     - docker.service

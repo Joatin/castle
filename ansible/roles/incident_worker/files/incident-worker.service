@@ -1,0 +1,23 @@
+# Managed by Ansible (castle, roles/incident_worker).
+[Unit]
+Description=The incident agent's AI worker: asks production for an investigation and runs it
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+RuntimeDirectory=incident-worker
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nft -f /etc/incident-worker.nft
+ExecStartPre=/bin/sh -c 'docker network inspect incident-worker >/dev/null 2>&1 || docker network create --opt com.docker.network.bridge.name=incident0 incident-worker >/dev/null'
+ExecStart=/usr/local/bin/incident-worker
+ExecStopPost=-/usr/bin/docker rm -f incident-worker
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

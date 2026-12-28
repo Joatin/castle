@@ -8,13 +8,14 @@
 #   GET /google-token   Google access token for flowion-knight-agent, 1 hour
 #   GET /grafana-token  JWT for grafana.flowion.io, 1 hour
 #   GET /staff-assertion JWT for staff-mcp.flowion.io, 5 min, new each time
+#   GET /incident-assertion JWT for incident-worker.flowion.io, 5 min, new each time
 #   GET /github-token   flowion-knight App installation token, 1 hour (when set up)
 #   GET /appstore-token App Store Connect JWT, Developer role, 19 min (when set up)
 #   GET /jwks           the PUBLIC key, for committing to the flowion repo
 #   GET /healthz        "ok"
 #
 # Each token is cached and minted again when under 10 minutes remain (5 for
-# Apple's, which may live 20 at most); the staff assertion never is. Every
+# Apple's, which may live 20 at most); the two assertions never are. Every
 # request is logged with its path, outcome and status; a token never is.
 
 import base64
@@ -214,6 +215,23 @@ def mint_staff():
     return token, now + 300
 
 
+def mint_incident():
+    """Claims one investigation for the AI worker (flowion ADR-0511)."""
+    now = int(time.time())
+    token = sign_jwt(
+        {
+            "iss": CONFIG["issuer"],
+            "aud": CONFIG["incident_audience"],
+            "sub": CONFIG["incident_subject"],
+            "iat": now,
+            "exp": now + 300,
+        },
+        KEY,
+        KID,
+    )
+    return token, now + 300
+
+
 def mint_github():
     with open(GITHUB_KEY_PATH, "rb") as f:
         app_key = serialization.load_pem_private_key(f.read(), password=None)
@@ -293,6 +311,7 @@ TOKENS = {
     "/google-token": Cached(mint_google),
     "/grafana-token": Cached(mint_grafana),
     "/staff-assertion": Fresh(mint_staff),
+    "/incident-assertion": Fresh(mint_incident),
     "/github-token": Cached(mint_github),
     "/appstore-token": Cached(mint_appstore, refresh_before=300),
 }

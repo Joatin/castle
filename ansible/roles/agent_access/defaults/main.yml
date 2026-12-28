@@ -29,6 +29,8 @@ agent_access_grafana_subject: knight-agent
 agent_access_grafana_email: knight-agent@knight.flowion.internal
 agent_access_staff_audience: https://staff-mcp.flowion.io
 agent_access_staff_subject: knight-agent
+agent_access_incident_audience: https://incident-worker.flowion.io
+agent_access_incident_subject: incident-worker
 
 # kubectl, pinned (the cluster runs 1.36.6, 2026-12-20). sha256 from
 # dl.k8s.io/release/v1.36.8/bin/linux/amd64/kubectl.sha256.

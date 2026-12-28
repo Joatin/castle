@@ -33,6 +33,11 @@
   roles:
     - agent_access
 
+- name: The incident agent's AI worker, in the agents container (Flowion ADR-0511)
+  hosts: incus_hosts
+  roles:
+    - incident_worker
+
 - name: GitHub Actions runners in the gha-flowion and gha-flowion-2 containers
   hosts: incus_hosts
   roles:

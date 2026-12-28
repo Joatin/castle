@@ -1,0 +1,33 @@
+- name: Copy the worker's files to the host
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/var/lib/castle/{{ item.src }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ incident_worker_files }}"
+
+# A changed file restarts the service, which ends a running investigation; the
+# incident then escalates as it does for any failed one.
+- name: Push the worker's files when they differ, and run it
+  ansible.builtin.shell: |
+    set -euo pipefail
+    c={{ incident_worker_container }}
+    changed=0
+    for entry in {% for f in incident_worker_files %}"{{ f.src }}:{{ f.dest }}:{{ f.mode }}" {% endfor %}; do
+      IFS=: read -r src dest mode <<< "$entry"
+      want="$(sha256sum "/var/lib/castle/$src" | cut -d' ' -f1)"
+      have="$(incus exec "$c" -- sh -c "sha256sum '$dest' 2>/dev/null | cut -d' ' -f1" < /dev/null || true)"
+      if [ "$want" != "$have" ]; then
+        incus file push --mode "$mode" "/var/lib/castle/$src" "$c$dest" < /dev/null
+        changed=1
+      fi
+    done
+    if [ "$changed" = 1 ]; then
+      incus exec "$c" -- systemctl daemon-reload < /dev/null
+      incus exec "$c" -- systemctl enable incident-worker < /dev/null
+      incus exec "$c" -- systemctl restart incident-worker < /dev/null
+    fi
+    echo "changed=$changed"
+  args:
+    executable: /bin/bash
+  register: incident_worker_push
+  changed_when: "'changed=1' in incident_worker_push.stdout"

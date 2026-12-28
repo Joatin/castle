@@ -1,0 +1,17 @@
+#!/usr/sbin/nft -f
+# Managed by Ansible (castle, roles/incident_worker). The session container
+# reaches the internet only: never the home network, agent-minter, or a service
+# of the agents container itself. A drop here is final whatever Docker accepts.
+table inet incident_worker
+delete table inet incident_worker
+table inet incident_worker {
+  chain forward {
+    type filter hook forward priority -10; policy accept;
+    iifname "incident0" ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } drop
+    iifname "incident0" meta nfproto ipv6 drop
+  }
+  chain input {
+    type filter hook input priority -10; policy accept;
+    iifname "incident0" drop
+  }
+}

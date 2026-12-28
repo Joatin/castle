@@ -1,0 +1,7 @@
+# The incident agent's AI worker (Flowion ADR-0511). Production has no way in:
+# this polls it, and runs one short session at a time in a locked-down container.
+incident_worker_container: agents
+incident_worker_files:
+  - { src: incident-worker, dest: /usr/local/bin/incident-worker, mode: "0755" }
+  - { src: incident-worker.nft, dest: /etc/incident-worker.nft, mode: "0644" }
+  - { src: incident-worker.service, dest: /etc/systemd/system/incident-worker.service, mode: "0644" }

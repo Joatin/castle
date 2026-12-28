@@ -212,10 +212,19 @@ in **agent-minter**, a small container of its own:
   port 8080 and lets out only DNS, DHCP and HTTPS.
 - **What it serves:** `/google-token` (flowion-knight-agent, 1 h; kubectl's
   kubeconfig asks for it), `/grafana-token` (1 h), `/staff-assertion` (5 min, new
-  each time; traded at the staff service, flowion ADR-0487), `/github-token` (knight's own
+  each time; traded at the staff service, flowion ADR-0487), `/incident-assertion`
+  (5 min, new each time; claims an investigation, flowion ADR-0511), `/github-token` (knight's own
   App, once set up), `/appstore-token` (App Store Connect, 19 min, once set
   up), `/jwks` (the public key) and `/healthz`. Its log
   (`journalctl -u agent-minter`) has paths and outcomes, never a token.
+
+**The incident agent's AI worker** (`roles/incident_worker`, flowion ADR-0511) runs
+in the agents container as `incident-worker.service`: it asks production for an
+investigation, pulls the image production names (only ours, by digest) and runs
+one session in a read-only container that reaches the internet but not the home
+network or agent-minter. Nothing connects in. `journalctl -u incident-worker`
+says what it did, and the same lines are in Loki. While it is down, incidents
+escalate without an AI investigation.
 
 **Switching it on** is in the flowion repo: commit the public key the playbook
 prints (also `curl http://agent-minter:8080/jwks` from the agents container)
