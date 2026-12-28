@@ -67,7 +67,7 @@ containers:
 
   - name: gha-flowion
     # Flowion's CI since ADR-0470: Bazel's client analyses the whole repository
-    # (GKE's runner pods have up to 8 GiB) while knight's NativeLink builds.
+    # while knight's NativeLink builds.
     cpu: 4
     memory: 8GiB
     disk: 64GiB

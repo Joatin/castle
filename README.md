@@ -100,14 +100,11 @@ When key login works, set `ssh_disable_password_login: true` in `ansible/group_v
 ## Using NativeLink from Bazel
 
 NativeLink answers at `grpc://<nativelink's address>:50051`, instance `main` (the playbook
-prints the address at the end; reserve it in UniFi). It speaks the same protocol as Flowion's
-farm, so the farm's `rbe` config works with the address swapped:
+prints the address at the end; reserve it in UniFi). It is Flowion's only build farm
+(Flowion's ADR-0509), and Flowion's `.bazelrc` holds this address:
 
 ```sh
-bazelisk build --config=rbe \
-  --remote_executor=grpc://192.168.10.196:50051 \
-  --remote_cache=grpc://192.168.10.196:50051 \
-  //some:target
+bazelisk build --config=rbe //some:target    # `--config=knight` is the same thing
 ```
 
 Health: `curl http://192.168.10.196:50051/status`. Logs: `sudo incus exec nativelink -- docker logs -f nativelink-nativelink-1`.

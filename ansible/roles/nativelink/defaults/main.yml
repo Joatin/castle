@@ -8,13 +8,10 @@ nativelink_host_dir: /var/lib/castle/nativelink
 nativelink_build_dir: /opt/castle/nativelink
 nativelink_data_dir: /var/cache/nativelink
 
-# The userland build actions run in: the same as Flowion's farm worker
-# (services/rbe-worker in the flowion repo), so an action behaves the same here
-# as there. Same base image by index digest (MODULE.bazel `rbe_worker_base`:
-# python 3.12-slim-bookworm, Debian 12, glibc 2.36, CPython 3.12) and the same
-# Chrome libraries (services/rbe-worker/chrome-debs.lock.json) for the browser
-# suites. The farm pins the .deb versions in a lock; here apt takes bookworm's
-# current versions of the same packages.
+# The userland build actions run in: python 3.12-slim-bookworm by index digest
+# (Debian 12, glibc 2.36, CPython 3.12), with the libraries Chrome needs for the
+# browser suites, at bookworm's current versions. Chosen for Flowion's old farm
+# in GKE (gone since its ADR-0509) and kept: another base changes every action.
 nativelink_base_image: docker.io/library/python@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3
 nativelink_chrome_packages:
   - at-spi2-common
@@ -70,7 +67,7 @@ nativelink_chrome_packages:
   - libxrender1
   - xkb-data
 
-# HOME for actions, as on the farm (infra/charts/rbe-worker values `worker.home`).
+# HOME for actions.
 nativelink_action_home: /home/worker
 
 # What the scheduler has learned about each action's memory, saved where the

@@ -1,8 +1,7 @@
 # A GitHub Actions runner in the gha-flowion container, registered on one
-# repository with one label. Flowion's ADR-0470 (2026-12-20) moves CI here:
-# its jobs run on `${{ vars.CI_RUNNER || 'flowion-ci' }}`, so the repository
-# variable CI_RUNNER=knight sends them to this runner, and they build on
-# knight's NativeLink (FLOWION_RACK below tells .github/actions/build-farm-key).
+# repository with one label. Flowion's CI runs here and nowhere else (its
+# ADR-0470 and ADR-0509): jobs run on `${{ vars.CI_RUNNER || 'knight' }}`, and
+# they build on knight's NativeLink (FLOWION_RACK below tells .github/actions/build-farm-key).
 gha_runner_container: gha-flowion
 gha_runner_user: runner
 gha_runner_home: /home/runner
@@ -27,7 +26,7 @@ gha_runner_packages:
   - git-lfs
   - curl
   - ca-certificates
-  # What CI's GKE runner image adds (services/ci-runner): a C toolchain for the
+  # What CI's steps need beyond the base system: a C toolchain for the
   # few actions that stay on the client, and the tools ci.yml's steps call.
   - build-essential
   - python3

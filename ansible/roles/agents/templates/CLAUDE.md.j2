@@ -15,8 +15,8 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
   your own git worktree, never in `{{ agents_repo_dir }}` itself, and test the narrowest
   target that covers your change.
 - **Bazel runs on knight's NativeLink by default** (`build --config=knight` in
-  `~/.bazelrc`). Never pass `--config=rbe`, `rbe-cache` or `rbe-ci`: the GKE farm admits
-  only the owner's Mac key, so they fail. `--config=db` works, last on the line.
+  `~/.bazelrc`; `--config=rbe` is the same farm, on a branch that has Flowion's ADR-0509).
+  `--config=db` works, last on the line.
 - **iOS goes to the build Mac with `mac`** (`mac --help`). Commit first: it pushes HEAD
   to the Mac and builds that commit, in one of two queued slots.
   - **A plain `bazelisk test` (or `--config=swift`) covers iOS by itself:** `tools/bazel`
@@ -26,7 +26,7 @@ Managed by Ansible (castle, roles/agents). This is where you are and what that c
     hold a Mac slot for hours.
   - `mac bazel test --test_tag_filters=host-xcode //clients/flowion/ios/...` by hand: the
     simulator tests (snapshots, accessibility audits), and `mac bazel build ...` for the
-    app bundles. Never `--config=rbe` there either. Fetch a log or output with
+    app bundles. Never `--config=rbe` there: those need the Mac itself. Fetch a log or output with
     `mac get <path>`, the path as Bazel printed it (absolute, or `bazel-out/...`).
   - `mac phone [flowion|installer]` builds the device app and installs and launches it on
     the owner's iPhone: this is how the owner sees iOS work (the `/install-phone` skill's
