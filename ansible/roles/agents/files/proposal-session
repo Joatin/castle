@@ -142,20 +142,25 @@ def morning():
     listed = json.loads(subprocess.run(
         ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "number,labels"],
         cwd=REPO_DIR, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout)
-    undecided = sorted(entry["number"] for entry in listed
-                       if not {"building", "built-elsewhere"} & {label["name"] for label in entry["labels"]})
+    labels = {entry["number"]: {label["name"] for label in entry["labels"]} for entry in listed}
+    undecided = sorted(n for n in labels if not {"building", "built-elsewhere"} & labels[n])
+    # A build that asked something and got no answer within the day it stays open.
+    closed = sorted(n for n in labels if "building" in labels[n] and "built-elsewhere" not in labels[n]
+                    and subprocess.run(["systemctl", "is-active", "--quiet", "proposal-session@%d.service" % n]).returncode)
     trouble = []
     for path in sorted(glob.glob(os.path.join(DONE, "trouble-*"))):
         with open(path) as file:
             trouble.append(file.read(500).strip())
         os.remove(path)
-    print("undecided: %s, trouble: %d" % (undecided, len(trouble)), flush=True)
-    if not undecided and not trouble:
+    print("undecided: %s, closed builds: %s, trouble: %d" % (undecided, closed, len(trouble)), flush=True)
+    if not undecided and not closed and not trouble:
         return 0
     where = worktree("product-owner-morning")
     subprocess.run(["git", "-C", where, "checkout", "--quiet", "--force", "--detach", "origin/main"], check=True)
     has_skill(where, "morning-proposals")
     prompt = "/morning-proposals %s" % " ".join(map(str, undecided))
+    if closed:
+        prompt += "\n\nBuilds whose conversation has closed: %s" % " ".join(map(str, closed))
     if trouble:
         prompt += "\n\nTell the owner this too:\n- " + "\n- ".join(trouble)
     day = time.strftime("%Y-%m-%d")
