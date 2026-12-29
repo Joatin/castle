@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 # Managed by Ansible (castle, roles/agents).
-"""Starts a Claude Code session when the owner comments on a proposal issue.
+"""Starts a build when the owner says go to a proposal.
 
-One pass, run every minute by proposal-listener.timer. A proposal is an open
-issue with the label `proposal`. Only a comment whose author is OWNER_ID counts:
+One pass, run every minute by proposal-listener.timer. The owner answers in the
+Claude app, and the morning's session passes a go on (proposal-session go). A
+comment on the issue still works. A proposal is an open
+issue with the label `proposal`. On GitHub only a comment whose author is OWNER_ID counts:
 every agent here can write on an issue, and none may start its own idea. The
 session is proposal-session@<issue>.service (files/proposal-session); what it
 does is Flowion's skill build-proposal.
 
 Seen on the issue: eyes on the comment = read, rocket = a session started, and
-a comment when a session keeps failing. A failed night run becomes an issue.
+a comment when a session keeps failing. That, and a failed night, are also told
+in the next morning's conversation.
 """
+import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,6 +35,8 @@ STATE = os.environ.get("STATE_DIR", "/var/lib/proposal-listener")
 DONE = os.environ.get("DONE_DIR", "/var/lib/proposal-sessions")
 ATTEMPTS = 3
 RETRY_AFTER = 600
+# A finished conversation lost to a restart is opened again, for this long.
+REOPEN = 82800
 ELSEWHERE = "built-elsewhere"  # another machine's session answers this issue
 
 
@@ -79,12 +86,37 @@ def stamp(seconds):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
 
 
+def trouble(name, text):
+    """For the next morning's conversation (proposal-session morning)."""
+    path = os.path.join(DONE, "trouble-" + name)
+    with open(path + ".new", "w") as file:
+        file.write(text)
+    os.replace(path + ".new", path)
+
+
 def react(auth, comment, content):
     """Decoration only: a refused reaction must not hold up the work."""
     try:
         github(auth, "POST", "issues/comments/%s/reactions" % comment, {"content": content})
     except OSError as error:
         print("reaction on %s: %s" % (comment, error), file=sys.stderr)
+
+
+def wait_for(state, number):
+    return state["jobs"].setdefault(number, {"session": str(uuid.uuid4()), "waiting": [], "run": None})
+
+
+def said_in_the_app(auth, state):
+    """A go from the morning's conversation, as a file the agent user wrote."""
+    for path in sorted(glob.glob(os.path.join(DONE, "go-*.txt"))):
+        number = re.fullmatch(r"go-([1-9][0-9]{0,6})-[0-9]+\.txt", os.path.basename(path))
+        if number:
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
+                words = file.read(32000)
+            wait_for(state, number[1])["waiting"].append({"id": None, "body": words})
+            save(os.path.join(STATE, "state.json"), state)
+            print("issue %s: a go from the app queued" % number[1])
+        os.remove(path)
 
 
 def listen(auth, state):
@@ -105,8 +137,7 @@ def listen(auth, state):
             if (issue["state"] == "open" and "pull_request" not in issue
                     and "proposal" in labels and ELSEWHERE not in labels):
                 number = str(issue["number"])
-                job = state["jobs"].setdefault(number, {
-                    "session": str(uuid.uuid4()), "waiting": [], "run": None})
+                job = wait_for(state, number)
                 job["waiting"].append({"id": comment["id"], "body": comment["body"]})
                 react(auth, comment["id"], "eyes")
                 print("issue %s: comment %s queued" % (number, comment["id"]))
@@ -121,12 +152,15 @@ def listen(auth, state):
 def settle(auth, number, job, now):
     """Look at a run that is no longer running: done, to retry, or given up."""
     run = job["run"]
-    if run is None or running(number):
+    if run is None:
         return
     marker = os.path.join(DONE, run["id"])
     if os.path.exists(marker):
-        job["run"] = None
+        # Its conversation stays open; it only no longer holds a slot.
+        job["run"], job["reopen_until"] = None, now + REOPEN
         print("issue %s: run %s done" % (number, run["id"]))
+    elif running(number):
+        return
     elif run["attempts"] < ATTEMPTS:
         if now - run["started"] > RETRY_AFTER * run["attempts"]:
             run["due"] = True
@@ -135,6 +169,7 @@ def settle(auth, number, job, now):
             "I couldn't finish this: the session on knight stopped %d times. Nothing more happens "
             "until you comment again.\n\n<sub>Log on knight's agents container: "
             "`journalctl -u %s`</sub>" % (ATTEMPTS, unit(number)))})
+        trouble(number, "The build of issue %s stopped %d times and was given up." % (number, ATTEMPTS))
         run["told"] = True
     elif job["waiting"]:
         job["run"] = None  # the owner commented again: a fresh start
@@ -153,25 +188,34 @@ def stop_closed(auth, state):
             print("issue %s: closed by the owner, stopped" % number)
 
 
-def report_bad_night(auth):
+def report_bad_night():
     """A night that failed looks like a night without ideas, so say it."""
     if systemctl("is-failed", "product-owner.service") != "failed":
         return
-    github(auth, "POST", "issues", {
-        "title": "The product owner's night run failed", "labels": ["product-owner-failed"],
-        "body": "It stopped before it was done, so proposals may be missing. It tries again "
-                "tomorrow night.\n\n<sub>Log on knight's agents container: "
-                "`journalctl -u product-owner`</sub>"})
+    trouble("night", "Tonight's search stopped before it was done, so proposals may be missing.")
     systemctl("reset-failed", "product-owner.service")
-    print("the night run failed: told on GitHub")
+    print("the night run failed: told in the morning")
+
+
+def title(auth, number):
+    """The conversation's name in the app: plain words first."""
+    return "%s (%s)" % (github(auth, "GET", "issues/" + number)["title"][:70], number)
 
 
 def start(auth, state, now):
-    busy = sum(1 for number in state["jobs"] if running(number))
+    busy = sum(1 for number, job in state["jobs"].items() if job["run"] and running(number))
     for number, job in state["jobs"].items():
         run = job["run"]
         due = bool(run and run.get("due")) or (run is None and bool(job["waiting"]))
-        if not due or running(number):
+        if not due:
+            if (run is None and now < job.get("reopen_until", 0) and not running(number)
+                    and systemctl("is-failed", unit(number)) != "failed"):
+                print("issue %s: conversation opened again" % number)
+                systemctl("start", "--no-block", unit(number))
+            continue
+        if running(number):
+            if run is None:  # finished and only open: the next pass starts anew
+                systemctl("stop", unit(number))
             continue
         if busy >= SLOTS:
             print("issue %s waits: %d sessions running" % (number, busy))
@@ -187,12 +231,13 @@ def start(auth, state, now):
         run.update(attempts=run["attempts"] + 1, started=now, due=False)
         save(os.path.join(STATE, "job-%s.json" % number), {
             "issue": number, "session": job["session"], "run": run["id"],
+            "attempt": run["attempts"], "title": title(auth, number),
             "comments": run["comments"]})
         save(os.path.join(STATE, "state.json"), state)
         systemctl("reset-failed", unit(number))
         systemctl("start", "--no-block", unit(number))
         if run["attempts"] == 1:
-            for comment in run["comments"]:
+            for comment in filter(lambda one: one["id"], run["comments"]):
                 react(auth, comment["id"], "rocket")
         print("issue %s: started %s, attempt %d" % (number, run["id"], run["attempts"]))
         busy += 1
@@ -209,6 +254,7 @@ def main():
         # The first pass: comments older than this were answered by hand.
         state = {"first": now, "cursor": now, "handled": [], "jobs": {}}
     auth = token()
+    said_in_the_app(auth, state)
     listen(auth, state)
     save(path, state)
     for number, job in state["jobs"].items():
@@ -216,7 +262,7 @@ def main():
     stop_closed(auth, state)
     start(auth, state, now)
     save(path, state)
-    report_bad_night(auth)
+    report_bad_night()
 
 
 if __name__ == "__main__":

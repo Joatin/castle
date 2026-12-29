@@ -1,0 +1,18 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=The AI product owner shows the owner its proposals in the Claude app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ agents_user }}
+WorkingDirectory={{ agents_repo_dir }}
+Environment=HOME={{ agents_home }}
+Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=REPO_DIR={{ agents_repo_dir }}
+ExecStart=/usr/local/bin/proposal-session morning
+KillMode=mixed
+OOMPolicy=continue
+# Closed before the next morning's, which shows what is still undecided.
+RuntimeMaxSec=23h
+SuccessExitStatus=TERM

@@ -1,0 +1,9 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=The night's proposals, in the Claude app every morning
+
+[Timer]
+OnCalendar=*-*-* {{ agents_proposals_morning }} {{ timezone }}
+
+[Install]
+WantedBy=timers.target

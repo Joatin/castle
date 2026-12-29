@@ -65,14 +65,16 @@ agents_hostname: flowion-agents
 agents_pretty_hostname: Flowion Agents
 agents_capacity: 6
 
-# The AI product owner (Flowion's skills propose and build-proposal). It writes
-# proposals as GitHub issues at night; a comment by this account, and no other,
-# starts a session. The numeric id cannot be renamed: gh api users/<login>.
+# The AI product owner (Flowion's skills propose, morning-proposals and
+# build-proposal). It looks for proposals at night and shows them in the Claude
+# app in the morning. On GitHub, a comment by this account, and no other, starts
+# a build too. The numeric id cannot be renamed: gh api users/<login>.
 agents_owner_github_id: 1648214
 agents_proposals_per_night: 3
+agents_proposals_morning: "07:30:00"
 # None are written while this many wait for the owner.
 agents_proposals_open: 10
-# Sessions started by comments, at once, and the memory one must find free.
+# Builds at work at once, and the memory one must find free.
 agents_proposal_slots: 2
 agents_proposal_min_free_mb: 3000
 
@@ -95,3 +97,5 @@ agents_proposal_units:
   - proposal-session@.service
   - product-owner.service
   - product-owner.timer
+  - product-owner-morning.service
+  - product-owner-morning.timer

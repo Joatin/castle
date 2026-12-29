@@ -337,8 +337,8 @@
     if [ "$changed" = 1 ]; then
       incus exec "$c" -- install -d -o {{ agents_user }} -g {{ agents_user }} /var/lib/proposal-sessions
       incus exec "$c" -- systemctl daemon-reload
-      incus exec "$c" -- systemctl enable proposal-listener.timer product-owner.timer
-      incus exec "$c" -- systemctl restart proposal-listener.timer product-owner.timer
+      incus exec "$c" -- systemctl enable proposal-listener.timer product-owner.timer product-owner-morning.timer
+      incus exec "$c" -- systemctl restart proposal-listener.timer product-owner.timer product-owner-morning.timer
     fi
     echo "changed=$changed"
   args:

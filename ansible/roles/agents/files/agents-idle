@@ -11,15 +11,15 @@ user="${AGENTS_USER:-agent}"
 quiet_minutes="${AGENTS_QUIET_MINUTES:-15}"
 home="$(getent passwd "$user" | cut -d: -f6)"
 
-for session in $(pgrep -u "$user" -f -- '--print --sdk-url' || true); do
+for session in $(pgrep -u "$user" -f -- 'claude.* --(print --sdk-url|remote-control) ' || true); do
   if child="$(pgrep -l -P "$session" | head -1)" && [ -n "$child" ]; then
     echo "busy: session process $session is running $child"
     exit 1
   fi
 done
-# The product owner's sessions are no Remote Control children, and may wait on a
-# build for longer than the quiet minutes.
-units="$(systemctl list-units --plain --no-legend --state=active,activating 'proposal-session@*' product-owner.service | cut -d' ' -f1 | xargs)"
+# The product owner's night run is no Remote Control session, and may wait on a
+# build for longer than the quiet minutes. Its conversations stay open for a day.
+units="$(systemctl list-units --plain --no-legend --state=active,activating product-owner.service | cut -d' ' -f1 | xargs)"
 if [ -n "$units" ]; then
   echo "busy: $units"
   exit 1

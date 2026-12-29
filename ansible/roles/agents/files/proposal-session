@@ -1,25 +1,44 @@
 #!/usr/bin/env python3
 # Managed by Ansible (castle, roles/agents).
-"""Runs one Claude Code session to its end, as the agent user.
+"""Runs one Claude Code session, as the agent user.
 
-proposal-session issue <number>   the owner's comment on a proposal (proposal-listener)
 proposal-session nightly          the AI product owner looks for new proposals
+proposal-session morning          shows them to the owner in the Claude app
+proposal-session issue <number>   builds one, in a conversation of its own there
+proposal-session go <number>      (in a session) the owner said go; their words on stdin
 
-The work itself is described in Flowion's skills build-proposal and propose.
+The work itself is described in Flowion's skills propose, morning-proposals and
+build-proposal. The last two run interactively with Remote Control, so they show
+up in the Claude app; systemd has no terminal, so this gives them one.
 """
+import fcntl
 import glob
 import json
 import os
+import pty
+import re
+import select
+import signal
+import struct
 import subprocess
 import sys
+import termios
+import time
+import uuid
 
 HOME = os.path.expanduser("~")
-REPO_DIR = os.environ["REPO_DIR"]
+REPO_DIR = os.environ.get("REPO_DIR", "")
 JOBS = os.environ.get("STATE_DIR", "/var/lib/proposal-listener")
 DONE = os.environ.get("DONE_DIR", "/var/lib/proposal-sessions")
 MAX_NEW = int(os.environ.get("MAX_NEW", "3"))
 MAX_OPEN = int(os.environ.get("MAX_OPEN", "10"))
 CLAUDE = os.environ.get("CLAUDE", HOME + "/.local/bin/claude")
+# Stopped working this long without saying it is done: told to go on.
+NUDGE_AFTER = int(os.environ.get("NUDGE_AFTER", "1200"))
+NUDGES = 3
+# How long a finished conversation stays open for the owner's answer.
+KEEP_OPEN = int(os.environ.get("KEEP_OPEN", "86400"))
+PUSH = {"agentPushNotifEnabled": True, "inputNeededNotifEnabled": True}
 
 
 def git(*arguments):
@@ -47,22 +66,113 @@ def claude(where, prompt, *arguments):
     return subprocess.run(command, cwd=where, input=prompt, text=True).returncode
 
 
+def transcripts(session):
+    return glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, session))
+
+
+def children(pid):
+    return subprocess.run(["pgrep", "-P", str(pid)], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def in_the_app(where, name, session, prompt, done):
+    """One conversation in the Claude app. Ends once `done` exists and nothing was
+    said for KEEP_OPEN. Returns 0 if it got to `done`, whatever ended it."""
+    command = [CLAUDE, "--remote-control", name, "--name", name, "--settings", json.dumps(PUSH),
+               "--permission-mode", "bypassPermissions",
+               "--resume" if transcripts(session) else "--session-id", session]
+    if prompt:
+        command += ["--", prompt]
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.chdir(where)
+        os.environ.update(SESSION_DONE=done, TERM="xterm-256color")
+        os.execv(CLAUDE, command)
+    fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
+
+    def stop(*_):
+        os.kill(pid, signal.SIGTERM)
+    signal.signal(signal.SIGTERM, stop)
+    print("open in the Claude app: %s" % name, flush=True)
+    worked, nudges, looked = time.time(), 0, 0
+    while True:
+        if select.select([terminal], [], [], 5)[0]:
+            try:
+                if not os.read(terminal, 65536):  # the screen itself; nobody watches it
+                    break
+            except OSError:
+                break
+        now = time.time()
+        if now - looked < 15:
+            continue
+        looked = now
+        written = [os.path.getmtime(path) for path in transcripts(session)]
+        worked = now if children(pid) else max([worked] + written)
+        if os.path.exists(done):
+            if now - worked > KEEP_OPEN:
+                stop()
+        elif now - worked > NUDGE_AFTER and nudges < NUDGES:
+            nudges, worked = nudges + 1, now
+            print("quiet and not done: told to go on (%d)" % nudges, flush=True)
+            os.write(terminal, b'Go on with what is left. If everything left waits for me, run: touch "$SESSION_DONE"')
+            time.sleep(1)
+            os.write(terminal, b"\r")
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return 0 if os.path.exists(done) else code or 1
+
+
 def issue(number):
     with open(os.path.join(JOBS, "job-%s.json" % number)) as file:
         job = json.load(file)
     where = worktree("proposal-" + number)
     has_skill(where, "build-proposal")
-    known = glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, job["session"]))
-    session = ["--resume" if known else "--session-id", job["session"]]
-    prompt = "/build-proposal %s\n\nThe owner's new comment%s on issue %s, checked by the listener:\n" % (
-        number, "" if len(job["comments"]) == 1 else "s", number)
-    for comment in job["comments"]:
-        prompt += "\n--- comment %s\n%s\n" % (comment["id"], comment["body"])
-    code = claude(where, prompt, "--name", "proposal " + number, *session)
-    if code == 0:
-        with open(os.path.join(DONE, job["run"]), "w"):
-            pass
-    return code
+    done = os.path.join(DONE, job["run"])
+    if os.path.exists(done):
+        prompt = None  # reopened after a restart, for the owner's answer
+    elif job["attempt"] > 1 and transcripts(job["session"]):
+        prompt = "This session was interrupted. Look at where things stand, then go on."
+    else:
+        prompt = "/build-proposal %s\n\nThe owner's words, checked by the listener:\n" % number
+        for comment in job["comments"]:
+            prompt += "\n---\n%s\n" % comment["body"]
+    return in_the_app(where, job["title"], job["session"], prompt, done)
+
+
+def morning():
+    """The night's proposals, in one conversation. Nothing to say, no push."""
+    listed = json.loads(subprocess.run(
+        ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "number,labels"],
+        cwd=REPO_DIR, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout)
+    undecided = sorted(entry["number"] for entry in listed
+                       if not {"building", "built-elsewhere"} & {label["name"] for label in entry["labels"]})
+    trouble = []
+    for path in sorted(glob.glob(os.path.join(DONE, "trouble-*"))):
+        with open(path) as file:
+            trouble.append(file.read(500).strip())
+        os.remove(path)
+    print("undecided: %s, trouble: %d" % (undecided, len(trouble)), flush=True)
+    if not undecided and not trouble:
+        return 0
+    where = worktree("product-owner-morning")
+    subprocess.run(["git", "-C", where, "checkout", "--quiet", "--force", "--detach", "origin/main"], check=True)
+    has_skill(where, "morning-proposals")
+    prompt = "/morning-proposals %s" % " ".join(map(str, undecided))
+    if trouble:
+        prompt += "\n\nTell the owner this too:\n- " + "\n- ".join(trouble)
+    day = time.strftime("%Y-%m-%d")
+    return in_the_app(where, "Proposals " + day, str(uuid.uuid4()), prompt, os.path.join(DONE, "morning-" + day))
+
+
+def go(number):
+    """The listener starts it within a minute, when there is room."""
+    words = sys.stdin.read().strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,6}", number) or not words:
+        sys.exit("usage: proposal-session go <issue number>, with the owner's own words on stdin")
+    path = os.path.join(DONE, "go-%s-%d" % (number, time.time_ns()))
+    with open(path + ".new", "w") as file:
+        file.write(words[:8000])
+    os.rename(path + ".new", path + ".txt")
+    print("issue %s starts within a minute, or when a slot is free" % number)
+    return 0
 
 
 def nightly():
@@ -84,4 +194,5 @@ def nightly():
 
 
 if __name__ == "__main__":
-    sys.exit(issue(sys.argv[2]) if sys.argv[1] == "issue" else nightly())
+    modes = {"issue": issue, "go": go, "morning": morning, "nightly": nightly}
+    sys.exit(modes[sys.argv[1]](*sys.argv[2:]))

@@ -12,4 +12,6 @@ Environment=REPO_DIR={{ agents_repo_dir }}
 ExecStart=/usr/local/bin/proposal-session issue %i
 # Out of memory kills one process, usually a build, not the session.
 OOMPolicy=continue
-RuntimeMaxSec=12h
+RuntimeMaxSec=3d
+# The wrapper passes it on to Claude, which saves the conversation.
+KillMode=mixed

@@ -179,20 +179,26 @@ sudo systemctl list-timers 'rack-*'; journalctl -u rack-restarts -n 20     # on 
 
 ## The AI product owner
 
-Flowion's ideas arrive as GitHub issues, and the owner's comment starts the work (`roles/agents`):
+The owner decides on Flowion's ideas in the Claude app (`roles/agents`). GitHub issues are only the
+agents' own record, so a no is remembered:
 
-- **`product-owner.timer`**, 01:15: a session walks journeys and writes at most 3 proposals, none
-  while 10 are open (Flowion's skill `propose`). A failed night opens an issue saying so.
-- **`proposal-listener.timer`**, every minute: a new comment **by the owner's account** on an open
-  issue labelled `proposal` starts `proposal-session@<issue>.service` (skill `build-proposal`), or
-  continues that issue's session. Two at once, and only with 3 GB of memory free; it waits otherwise.
-  Eyes on the comment = seen, rocket = started. The owner closing the issue stops the session.
-  An issue labelled `built-elsewhere` is left alone.
+- **`product-owner.timer`**, 01:15: a session walks journeys and writes at most 3 features and 3
+  fixes, none while 10 of that kind are open (Flowion's skill `propose`).
+- **`product-owner-morning.timer`**, 07:30: one conversation in the app with everything undecided
+  (skill `morning-proposals`) and one push. Nothing undecided, no conversation. A failed night or a
+  build that was given up is told there too.
+- **`proposal-listener.timer`**, every minute: the owner's go starts `proposal-session@<issue>.service`
+  (skill `build-proposal`), **a conversation of its own in the app**. Two at work at once, and only
+  with 3 GB of memory free. A finished one stays open for a day (150-200 MB each) and is opened again
+  after a restart. A comment by the owner's account on the issue still works as a go.
+- systemd has no terminal, so `proposal-session` gives Claude one: Remote Control outside server mode
+  is interactive only.
 
 ```sh
 ssh root@192.168.10.80 'journalctl -u proposal-listener -n 20; systemctl list-units "proposal-session@*"'
 ssh root@192.168.10.80 'systemctl start --no-block product-owner'        # a night's run, now
-ssh root@192.168.10.80 'systemctl disable --now product-owner.timer proposal-listener.timer'   # off
+ssh root@192.168.10.80 'systemctl restart --no-block product-owner-morning' # the conversation, now
+ssh root@192.168.10.80 'systemctl disable --now product-owner.timer product-owner-morning.timer proposal-listener.timer'   # off
 ```
 
 ## Production access for the agents (Flowion ADR-0472)
