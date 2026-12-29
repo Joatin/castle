@@ -10,6 +10,8 @@
 #   GET /staff-assertion JWT for staff-mcp.flowion.io, 5 min, new each time
 #   GET /incident-assertion JWT for incident-worker.flowion.io, 5 min, new each time
 #   GET /github-token   flowion-knight App installation token, 1 hour (when set up)
+#   GET /incident-github-token  the same App, only what the incident agent
+#                       uses, 40 minutes or more left (when set up)
 #   GET /appstore-token App Store Connect JWT, Developer role, 19 min (when set up)
 #   GET /jwks           the PUBLIC key, for committing to the flowion repo
 #   GET /healthz        "ok"
@@ -232,7 +234,7 @@ def mint_incident():
     return token, now + 300
 
 
-def mint_github():
+def github_token(**limits):
     with open(GITHUB_KEY_PATH, "rb") as f:
         app_key = serialization.load_pem_private_key(f.read(), password=None)
     now = int(time.time())
@@ -241,12 +243,24 @@ def mint_github():
     )
     answer = post_json(
         f"https://api.github.com/app/installations/{CONFIG['github_installation_id']}/access_tokens",
-        {"repositories": [CONFIG["github_repository"]]},
+        {"repositories": [CONFIG["github_repository"]], **limits},
         bearer=app_jwt,
         extra_headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
     )
     # The token lives an hour; its expires_at says exactly when.
     return answer["token"], now + 3600
+
+
+def mint_github():
+    return github_token()
+
+
+def mint_incident_github():
+    """Handed to production with a claim, so it can do less than knight itself:
+    no workflows, no starting CI. Flowion ADR-0512."""
+    return github_token(
+        permissions={"contents": "write", "pull_requests": "write", "actions": "read"}
+    )
 
 
 def github_enabled():
@@ -313,6 +327,8 @@ TOKENS = {
     "/staff-assertion": Fresh(mint_staff),
     "/incident-assertion": Fresh(mint_incident),
     "/github-token": Cached(mint_github),
+    # Outlives an investigation of 30 minutes, whenever it is handed out.
+    "/incident-github-token": Cached(mint_incident_github, refresh_before=2400),
     "/appstore-token": Cached(mint_appstore, refresh_before=300),
 }
 
@@ -337,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, "ok\n", "ok")
         if path == "/jwks":
             return self.reply(200, json.dumps(JWKS, indent=2) + "\n", "jwks")
-        if path == "/github-token" and not github_enabled():
+        if path in ("/github-token", "/incident-github-token") and not github_enabled():
             return self.reply(404, "The GitHub App is not set up in the minter.\n", "github_not_set_up")
         if path == "/appstore-token" and not appstore_enabled():
             return self.reply(404, "The App Store Connect key is not set up in the minter.\n", "appstore_not_set_up")

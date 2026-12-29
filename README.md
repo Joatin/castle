@@ -213,7 +213,8 @@ in **agent-minter**, a small container of its own:
 - **What it serves:** `/google-token` (flowion-knight-agent, 1 h; kubectl's
   kubeconfig asks for it), `/grafana-token` (1 h), `/staff-assertion` (5 min, new
   each time; traded at the staff service, flowion ADR-0487), `/incident-assertion`
-  (5 min, new each time; claims an investigation, flowion ADR-0511), `/github-token` (knight's own
+  (5 min, new each time; claims an investigation, flowion ADR-0511), `/incident-github-token`
+  (`flowion-knight` too, without workflows or starting CI; the launcher hands it to production with a claim, flowion ADR-0512), `/github-token` (knight's own
   App, once set up), `/appstore-token` (App Store Connect, 19 min, once set
   up), `/jwks` (the public key) and `/healthz`. Its log
   (`journalctl -u agent-minter`) has paths and outcomes, never a token.
