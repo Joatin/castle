@@ -145,7 +145,7 @@ once, to answer its first-run questions (enable Remote Control, trust the folder
 ssh -t joatin@knight.localdomain sudo incus exec agents -- su - agent
 cd ~/git/flowion
 claude              # /login, press c, open the URL on the Mac, paste the code back; then /exit
-claude remote-control --name knight --spawn worktree --capacity 6 --permission-mode bypassPermissions
+claude remote-control --name knight --spawn worktree --no-create-session-in-dir --capacity 6 --permission-mode bypassPermissions
                     # answer y and trust the folder; Ctrl-C once it says it is connected
 ```
 
