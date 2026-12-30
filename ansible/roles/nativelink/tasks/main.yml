@@ -38,6 +38,7 @@
     - nativelink-save-hints
     - nativelink-save-hints.service
     - nativelink-save-hints.timer
+    - nativelink-reap
   register: nativelink_files
 
 - name: Put the unjammer beside them
@@ -88,6 +89,7 @@
       "nativelink-save-hints:/usr/local/bin/nativelink-save-hints:0755" \
       "nativelink-save-hints.service:/etc/systemd/system/nativelink-save-hints.service:0644" \
       "nativelink-save-hints.timer:/etc/systemd/system/nativelink-save-hints.timer:0644" \
+      "nativelink-reap:/usr/local/bin/nativelink-reap:0755" \
       "nativelink-unjam:/usr/local/bin/nativelink-unjam:0755" \
       "nativelink-unjam.service:/etc/systemd/system/nativelink-unjam.service:0644" \
       "nativelink-unjam.timer:/etc/systemd/system/nativelink-unjam.timer:0644"; do

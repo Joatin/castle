@@ -6,9 +6,10 @@ proposal-session nightly          the AI product owner looks for new proposals
 proposal-session morning          shows them to the owner in the Claude app
 proposal-session issue <number>   builds one, in a conversation of its own there
 proposal-session go <number>      (in a session) the owner said go; their words on stdin
+proposal-session again <uuid>     reopens one the owner had open in the app (app-sessions)
 
 The work itself is described in Flowion's skills propose, morning-proposals and
-build-proposal. The last two run interactively with Remote Control, so they show
+build-proposal. Those in the app run interactively with Remote Control, so they show
 up in the Claude app; systemd has no terminal, so this gives them one.
 """
 import fcntl
@@ -38,6 +39,12 @@ NUDGE_AFTER = int(os.environ.get("NUDGE_AFTER", "1200"))
 NUDGES = 3
 # How long a finished conversation stays open for the owner's answer.
 KEEP_OPEN = int(os.environ.get("KEEP_OPEN", "86400"))
+# Resuming writes to the transcript; that is not somebody saying something.
+SETTLE = 90
+AGAIN = os.environ.get("APP_SESSIONS_DIR", "/var/lib/app-sessions")
+STOPPED = False  # by systemd: a restart, not an end
+QUIET = False    # closed here, after KEEP_OPEN without a word
+CODE = None
 PUSH = {"agentPushNotifEnabled": True, "inputNeededNotifEnabled": True}
 
 
@@ -77,6 +84,9 @@ def children(pid):
 def in_the_app(where, name, session, prompt, done):
     """One conversation in the Claude app. Ends once `done` exists and nothing was
     said for KEEP_OPEN. Returns 0 if it got to `done`, whatever ended it."""
+    global QUIET, CODE
+    begun = time.time()
+    before = [os.path.getmtime(path) for path in transcripts(session)] if prompt is None else []
     command = [CLAUDE, "--remote-control", name, "--name", name, "--settings", json.dumps(PUSH),
                "--permission-mode", "bypassPermissions",
                "--resume" if transcripts(session) else "--session-id", session]
@@ -91,9 +101,14 @@ def in_the_app(where, name, session, prompt, done):
 
     def stop(*_):
         os.kill(pid, signal.SIGTERM)
-    signal.signal(signal.SIGTERM, stop)
+
+    def told_to_stop(*_):
+        global STOPPED
+        STOPPED = True
+        stop()
+    signal.signal(signal.SIGTERM, told_to_stop)
     print("open in the Claude app: %s" % name, flush=True)
-    worked, nudges, looked = time.time(), 0, 0
+    worked, nudges, looked = max(before, default=begun), 0, 0
     while True:
         if select.select([terminal], [], [], 5)[0]:
             try:
@@ -105,10 +120,11 @@ def in_the_app(where, name, session, prompt, done):
         if now - looked < 15:
             continue
         looked = now
-        written = [os.path.getmtime(path) for path in transcripts(session)]
+        written = [at for at in map(os.path.getmtime, transcripts(session)) if not before or at > begun + SETTLE]
         worked = now if children(pid) else max([worked] + written)
         if os.path.exists(done):
             if now - worked > KEEP_OPEN:
+                QUIET = True
                 stop()
         elif now - worked > NUDGE_AFTER and nudges < NUDGES:
             nudges, worked = nudges + 1, now
@@ -116,8 +132,8 @@ def in_the_app(where, name, session, prompt, done):
             os.write(terminal, b'Go on with what is left. If everything left waits for me, run: touch "$SESSION_DONE"')
             time.sleep(1)
             os.write(terminal, b"\r")
-    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
-    return 0 if os.path.exists(done) else code or 1
+    CODE = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    return 0 if os.path.exists(done) else CODE or 1
 
 
 def issue(number):
@@ -180,6 +196,26 @@ def go(number):
     return 0
 
 
+def again(session):
+    """A conversation the owner had open when its server went away. It waits for
+    them: nothing is said to it. Closes after KEEP_OPEN without a word."""
+    with open(os.path.join(AGAIN, session + ".json")) as file:
+        job = json.load(file)
+    if not transcripts(session) or not os.path.isdir(job["where"]):
+        ended = "its conversation or its folder is gone"
+    else:
+        done = os.path.join(DONE, "again-" + session)
+        open(done, "w").close()  # nothing to finish, so never nudged
+        in_the_app(job["where"], job["name"], session, None, done)
+        os.remove(done)
+        # A crash or a missing network is neither: app-sessions tries again.
+        ended = "closed" if QUIET or (CODE == 0 and not STOPPED) else None
+    if ended:
+        print("not to be opened again: %s" % ended, flush=True)
+        open(os.path.join(DONE, "ended-" + session), "w").close()
+    return 0 if ended or STOPPED else 1
+
+
 def nightly():
     listed = json.loads(subprocess.run(
         ["gh", "issue", "list", "--label", "proposal", "--state", "open", "--limit", "100", "--json", "labels"],
@@ -199,5 +235,5 @@ def nightly():
 
 
 if __name__ == "__main__":
-    modes = {"issue": issue, "go": go, "morning": morning, "nightly": nightly}
+    modes = {"issue": issue, "go": go, "again": again, "morning": morning, "nightly": nightly}
     sys.exit(modes[sys.argv[1]](*sys.argv[2:]))

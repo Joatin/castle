@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# Managed by Ansible (castle, roles/agents).
+"""Brings the owner's own conversations back after a restart.
+
+One pass, run every minute by app-sessions.timer. The conversations the owner
+starts in the Claude app all live in one server (claude-remote-control.service).
+When it restarts, only its newest one comes back; the app calls the others
+"environment deleted" (seen 2026-12-28 and 29; Claude Code issue 107897). The
+conversation and its worktree are still on disk, so each is resumed in a process
+of its own, app-session@<uuid>.service. It shows up as a new entry in the app,
+with everything said so far, and from then on keeps its address across restarts.
+
+- a session that ends while the server lives was archived by the owner: forgotten
+- a session that was there when the server went away: opened again
+- one opened again that closed by itself (a week without a word): forgotten
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HOME = os.environ["AGENT_HOME"]
+REPO_DIR = os.environ["REPO_DIR"]
+MAX_OPEN = int(os.environ.get("MAX_OPEN", "8"))
+MIN_FREE_MB = int(os.environ.get("MIN_FREE_MB", "2000"))
+STATE = os.environ.get("APP_SESSIONS_DIR", "/var/lib/app-sessions")
+DONE = os.environ.get("DONE_DIR", "/var/lib/proposal-sessions")
+SERVER = "claude-remote-control.service"
+# The server brings its newest session back itself; give it time to.
+SETTLE = 90
+
+
+def output(*command):
+    return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def server():
+    """(its run's id, seconds up, main pid), or None while it is not up."""
+    show = dict(line.split("=", 1) for line in output(
+        "systemctl", "show", SERVER, "-p", "ActiveState", "-p", "InvocationID", "-p", "MainPID",
+        "-p", "ActiveEnterTimestampMonotonic").splitlines())
+    if show.get("ActiveState") != "active":
+        return None
+    up = time.clock_gettime(time.CLOCK_MONOTONIC) - int(show["ActiveEnterTimestampMonotonic"]) / 1e6
+    return show["InvocationID"], up, show["MainPID"]
+
+
+def served(pid):
+    return set(re.findall(r"--session-id cse_(\w+)", output("pgrep", "-a", "-P", pid)))
+
+
+def conversation(cse):
+    """(uuid, worktree) of a server session, or None if nothing was ever said."""
+    where = os.path.join(REPO_DIR, ".claude/worktrees/bridge-cse_" + cse)
+    folder = os.path.join(HOME, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", where))
+    found = sorted(glob.glob(folder + "/*.jsonl"), key=os.path.getmtime)
+    if not found or not os.path.isdir(where):
+        return None
+    return os.path.basename(found[-1])[:-len(".jsonl")], where
+
+
+def name(uuid):
+    """What the owner called it, or how it began."""
+    title = first = None
+    for path in glob.glob("%s/.claude/projects/*/%s.jsonl" % (HOME, uuid)):
+        with open(path, errors="replace") as file:
+            for line in file:
+                if '"custom-title"' not in line and (first or '"user"' not in line):
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if entry.get("type") == "custom-title":
+                    title = entry.get("customTitle") or title
+                elif entry.get("type") == "user" and not first and not entry.get("isMeta"):
+                    said = entry.get("message", {}).get("content")
+                    if isinstance(said, list):
+                        said = " ".join(part.get("text", "") for part in said if isinstance(part, dict))
+                    first = " ".join((said or "").strip("# \n").split())[:60]
+    return title or first or "Session " + uuid[:8]
+
+
+def is_open(uuid):
+    """In any process, also one somebody resumed by hand."""
+    return bool(output("pgrep", "-f", "--", "--resume " + uuid))
+
+
+def free_mb():
+    with open("/proc/meminfo") as file:
+        return int(re.search(r"MemAvailable:\s+(\d+)", file.read())[1]) // 1024
+
+
+def save(path, value):
+    with open(path + ".new", "w") as file:
+        json.dump(value, file, indent=1)
+    os.replace(path + ".new", path)
+
+
+def watch(seen, run, up, now):
+    """Keeps `seen` ({cse: {run, missing}}) and returns the ones lost with their server."""
+    for cse in now:
+        seen[cse] = {"run": run, "missing": 0}
+    lost = []
+    for cse, entry in list(seen.items()):
+        if cse in now:
+            continue
+        if entry["run"] == run:
+            # Twice in a row: the first may be the server on its way down.
+            entry["missing"] += 1
+            if entry["missing"] > 1:
+                del seen[cse]
+        elif up > SETTLE:
+            lost.append(cse)
+            del seen[cse]
+    return lost
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    path = os.path.join(STATE, "seen")
+    try:
+        with open(path) as file:
+            seen = json.load(file)
+    except FileNotFoundError:
+        seen = {}
+    alive = server()
+    if alive:
+        run, up, pid = alive
+        for cse in watch(seen, run, up, served(pid)):
+            found = conversation(cse)
+            if not found:
+                print("%s: nothing was said in it" % cse)
+                continue
+            uuid, where = found
+            save(os.path.join(STATE, uuid + ".json"), {"where": where, "name": name(uuid)})
+            print("%s: lost with the server, to be opened as %s" % (cse, uuid))
+        save(path, seen)
+    jobs = [os.path.basename(job)[:-len(".json")] for job in glob.glob(STATE + "/*.json")]
+    for uuid in list(jobs):
+        ended = os.path.join(DONE, "ended-" + uuid)
+        if os.path.exists(ended):
+            os.remove(ended)
+            os.remove(os.path.join(STATE, uuid + ".json"))
+            jobs.remove(uuid)
+            print("%s: closed, forgotten" % uuid)
+    waiting, now = [], time.time()
+    for uuid in sorted(jobs):
+        job = os.path.join(STATE, uuid + ".json")
+        with open(job) as file:
+            entry = json.load(file)
+        tries = entry.get("tries", 0)
+        if is_open(uuid):
+            if tries and now - entry["tried"] > 600:
+                entry["tries"] = 0  # it held
+                save(job, entry)
+        else:
+            waiting.append((entry.get("tried", 0) + min(3600, 60 * 2 ** tries) * bool(tries), uuid, job, entry))
+    due = sorted(one for one in waiting if one[0] <= now)
+    if not due:
+        return
+    _, uuid, job, entry = due[0]
+    if len(jobs) - len(waiting) >= MAX_OPEN or free_mb() < MIN_FREE_MB:
+        print("%d wait: %d open, %d MB free" % (len(waiting), len(jobs) - len(waiting), free_mb()))
+        return
+    # One a minute: the next pass sees the memory this one took.
+    entry.update(tries=entry.get("tries", 0) + 1, tried=now)
+    save(job, entry)
+    subprocess.run(["systemctl", "start", "--no-block", "app-session@%s.service" % uuid], check=True)
+    print("%s: opened again, try %d" % (uuid, entry["tries"]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

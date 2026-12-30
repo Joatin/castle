@@ -85,7 +85,7 @@
     src: "{{ item }}"
     dest: "{{ agents_host_dir }}/{{ item }}"
     mode: "0755"
-  loop: [agents-idle, claude-upkeep, proposal-listener, proposal-session]
+  loop: [agents-idle, app-sessions, claude-upkeep, proposal-listener, proposal-session]
 
 - name: Copy bazelisk, yq, helm and the configuration into the container when they differ
   ansible.builtin.shell: |
@@ -105,6 +105,7 @@
     push {{ agents_host_dir }}/yq           /usr/local/bin/yq                          root 0755
     push {{ agents_host_dir }}/helm         /usr/local/bin/helm                        root 0755
     push {{ agents_host_dir }}/agents-idle  /usr/local/bin/agents-idle                 root 0755
+    push {{ agents_host_dir }}/app-sessions /usr/local/bin/app-sessions                root 0755
     push {{ agents_host_dir }}/claude-upkeep /usr/local/bin/claude-upkeep              root 0755
     push {{ agents_host_dir }}/proposal-listener /usr/local/bin/proposal-listener      root 0755
     push {{ agents_host_dir }}/proposal-session /usr/local/bin/proposal-session        root 0755
@@ -321,7 +322,7 @@
   loop: "{{ agents_proposal_units }}"
 
 # A changed unit never stops a session: only the timers are restarted.
-- name: The AI product owner (product-owner.timer) and the owner's answers (proposal-listener.timer)
+- name: The AI product owner (product-owner.timer), the owner's answers (proposal-listener.timer) and conversations (app-sessions.timer)
   ansible.builtin.shell: |
     set -euo pipefail
     c={{ agents_container }}
@@ -337,8 +338,8 @@
     if [ "$changed" = 1 ]; then
       incus exec "$c" -- install -d -o {{ agents_user }} -g {{ agents_user }} /var/lib/proposal-sessions
       incus exec "$c" -- systemctl daemon-reload
-      incus exec "$c" -- systemctl enable proposal-listener.timer product-owner.timer product-owner-morning.timer
-      incus exec "$c" -- systemctl restart proposal-listener.timer product-owner.timer product-owner-morning.timer
+      incus exec "$c" -- systemctl enable proposal-listener.timer product-owner.timer product-owner-morning.timer app-sessions.timer
+      incus exec "$c" -- systemctl restart proposal-listener.timer product-owner.timer product-owner-morning.timer app-sessions.timer
     fi
     echo "changed=$changed"
   args:

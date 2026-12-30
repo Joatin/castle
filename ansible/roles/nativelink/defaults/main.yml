@@ -93,6 +93,9 @@ nativelink_hints_save_every: 10min
 # once: it is this same process.
 nativelink_worker_timeout_s: 660
 
+# Of the Incus container's 16 GiB (host_vars), NativeLink and its build actions.
+nativelink_mem_limit: 15g
+
 # How long a queued action may be passed over by smaller ones before the worker
 # is held for it, and the longest one hold lasts (reservation_hold, off in
 # NativeLink by default). Holding costs the slots that stand empty while running

@@ -92,6 +92,9 @@ agents_github_token_file: ~/.config/castle/agents-github-token
 agents_owner_claude_md: ~/.claude/CLAUDE.md
 
 agents_proposal_units:
+  - app-session@.service
+  - app-sessions.service
+  - app-sessions.timer
   - proposal-listener.service
   - proposal-listener.timer
   - proposal-session@.service

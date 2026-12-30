@@ -115,7 +115,9 @@ so nothing on the network can register as a worker.
 NativeLink 1.10.2 can lose track of its worker's memory until nothing fits and all of CI waits.
 The config avoids the usual cause (`nativelink_worker_timeout_s`), and `nativelink-unjam.timer` in
 the container looks every minute: it restarts NativeLink only when nothing runs, memory is missing
-and an action has waited 5 minutes. `journalctl -u nativelink-unjam` there says what it did.
+and an action has waited 5 minutes, or when the actions have taken all the memory and everything
+has waited for it for 40% of the last 5 minutes. It also ends processes that outlived their action
+(`nativelink-reap`). `journalctl -u nativelink-unjam` there says what it did.
 After a change: `ansible/roles/nativelink/tests/nativelink-unjam.test.sh`.
 
 ## Agents
@@ -162,7 +164,7 @@ Nothing on knight is meant to run for months untouched. By itself:
 
 Both restarts wait until nobody is working: no CI job, and no agent session with a running command
 or a transcript written in the last 15 minutes (`agents-idle` in the container says who). A session
-left open is fine: it reconnects and resumes, but a command it was running is lost. A Claude Code
+left open is fine: `app-sessions.timer` opens it again, but a command it was running is lost. A Claude Code
 update waits at most 7 days, a container at most 14, then they go ahead.
 
 Still by hand: knight's own reboot after a kernel update, **nebula** (a training run may take days)
@@ -175,6 +177,19 @@ behind stable; Flowion alerts on both (its `docs/runbooks/rack.md`).
 ```sh
 ssh root@192.168.10.80 'agents-idle; journalctl -u claude-upkeep -n 20'   # why no restart yet
 sudo systemctl list-timers 'rack-*'; journalctl -u rack-restarts -n 20     # on knight
+```
+
+### Conversations after a restart
+
+Every conversation started in the Claude app lives in one server. When that restarts, only its newest
+one comes back, and the app calls the others "environment deleted". Nothing is lost on disk, so
+`app-sessions.timer` looks every minute and resumes each in a process of its own
+(`app-session@<uuid>.service`). It appears as a **new entry** in the app with its whole history, one a
+minute, and keeps that address through later restarts. It says nothing by itself, and closes after a
+week without a word. One archived in the app before the restart stays closed.
+
+```sh
+ssh root@192.168.10.80 'journalctl -u app-sessions -n 20; systemctl list-units "app-session@*"'
 ```
 
 ## The AI product owner

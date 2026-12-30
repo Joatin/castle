@@ -20,6 +20,9 @@ services:
       # The whole Kingston: CAS, action cache, the worker's action directories.
       - {{ nativelink_data_dir }}:/data
       - ./nativelink.json5:/etc/nativelink/nativelink.json5:ro
+    # Under the Incus container's own limit, so that nativelink-unjam beside it
+    # still has memory to run in when the build actions have taken all of theirs.
+    mem_limit: {{ nativelink_mem_limit }}
     ulimits:
       nofile:
         soft: 65536

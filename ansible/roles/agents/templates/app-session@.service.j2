@@ -1,0 +1,18 @@
+# Managed by Ansible (castle, roles/agents). Started by app-sessions.
+[Unit]
+Description=The owner's conversation %i, open in the Claude app
+After=network-online.target
+
+[Service]
+User={{ agents_user }}
+WorkingDirectory={{ agents_repo_dir }}
+Environment=HOME={{ agents_home }}
+Environment=PATH={{ agents_home }}/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=REPO_DIR={{ agents_repo_dir }}
+# A week without a word closes it.
+Environment=KEEP_OPEN=604800
+ExecStart=/usr/local/bin/proposal-session again %i
+# Out of memory kills one process, usually a build, not the session.
+OOMPolicy=continue
+# The wrapper passes it on to Claude, which saves the conversation.
+KillMode=mixed

@@ -1,7 +1,15 @@
 #!/bin/bash
 # Managed by Ansible (castle, roles/nativelink).
-# Restarts NativeLink when its scheduler has jammed on memory it never got back.
+# Restarts NativeLink when its scheduler has jammed on memory it never got back,
+# or when the actions have taken all the memory there is.
 #
+# Out of memory: with no swap, the kernel drops the programs' own pages and reads
+# them back from disk over and over. Nothing is killed and nothing moves (3.5 h on
+# 2026-12-29, both disks read flat out). It shows as memory pressure: the share
+# of the last 5 minutes in which every process waited for memory. Bazel sends
+# the actions again after the restart.
+#
+# The jam:
 # NativeLink 1.10.2 (and main on 2026-12-22) counts an action's reservation twice
 # and returns it once when it sends an operation back to the worker that still
 # holds it (worker.rs, run_action: the insert replaces the entry). What is lost
@@ -23,6 +31,8 @@ min_queue_age="${MIN_QUEUE_AGE:-300}"
 min_uptime="${MIN_UPTIME:-900}"
 samples="${SAMPLES:-3}"
 sample_gap="${SAMPLE_GAP:-10}"
+pressure="${PRESSURE:-/sys/fs/cgroup/memory.pressure}"
+max_pressure="${MAX_PRESSURE:-40}"
 save_hints="${SAVE_HINTS:-/usr/local/bin/nativelink-save-hints}"
 
 ask() { curl -fsS --max-time 10 "$api/$1"; }
@@ -44,10 +54,19 @@ jammed() {
       else empty end'
 }
 
-for ((i = 1; i <= samples; i++)); do
-  [ "$i" -eq 1 ] || sleep "$sample_gap"
-  seen="$(jammed)" || exit 0
-done
+starved() {
+  local share
+  share="$(sed -n 's/^full .*avg300=\([0-9]*\).*/\1/p' "$pressure")"
+  [ "${share:-0}" -ge "$max_pressure" ] || return 1
+  echo "every process waited for memory $share% of the last 5 minutes"
+}
+
+if ! seen="$(starved)"; then
+  for ((i = 1; i <= samples; i++)); do
+    [ "$i" -eq 1 ] || sleep "$sample_gap"
+    seen="$(jammed)" || exit 0
+  done
+fi
 
 # Never twice in a row: if a restart did not help, another will not.
 started="$(docker inspect -f '{{.State.StartedAt}}' "$container" | jq -Rr 'sub("\\.[0-9]+"; "") | fromdate')"
@@ -58,6 +77,6 @@ if [ "$up" -lt "$min_uptime" ]; then
 fi
 
 echo "NativeLink jammed: $seen. Restarting it"
-"$save_hints" || echo "Could not save the learned action sizes; restarting anyway"
+timeout 60 "$save_hints" || echo "Could not save the learned action sizes; restarting anyway"
 docker restart "$container" > /dev/null
 echo "NativeLink restarted; Bazel sends its actions again"

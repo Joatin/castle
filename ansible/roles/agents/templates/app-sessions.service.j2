@@ -1,0 +1,11 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Open the owner's conversations again after a restart
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=AGENT_HOME={{ agents_home }} REPO_DIR={{ agents_repo_dir }}
+ExecStart=/usr/local/bin/app-sessions
+TimeoutStartSec=120

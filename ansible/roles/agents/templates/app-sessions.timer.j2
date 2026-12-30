@@ -1,0 +1,11 @@
+# Managed by Ansible (castle, roles/agents).
+[Unit]
+Description=Look for conversations lost in a restart every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

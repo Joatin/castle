@@ -1,8 +1,7 @@
 #!/bin/bash
 # Managed by Ansible (castle, roles/agents).
 # Exit 0 when no agent is working, 1 (and says who) when one is. A restart
-# keeps a Remote Control session (it reconnects and resumes, seen 2026-12-22)
-# but kills whatever it is running, so "working" is either of:
+# keeps a conversation (app-sessions opens it again) but kills whatever it is running, so "working" is either of:
 #   - a session with a child process: a build, a test, a sleep it waits on;
 #   - a transcript written in the last 15 minutes (subagents have their own).
 # A session merely left open is idle. Bazel servers detach, so they don't count.
