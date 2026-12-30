@@ -11,13 +11,15 @@ container="${CONTAINER:-nativelink-nativelink-1}"
 main="$(docker inspect -f '{{ '{{' }}.State.Pid{{ '}}' }}' "$container")"
 [ "$main" -gt 1 ] || exit 0
 left=()
+count=0  # not the array's own length: its syntax opens a comment in Ansible's templates
 while read -r pid age name; do
   [ "$pid" != "$main" ] && [ "$age" -gt "$max_age" ] || continue
   left+=("$pid")
+  count=$((count + 1))
   echo "left behind for $age s: $name ($pid)"
 done < <(docker top "$container" -eo pid,etimes,comm | tail -n +2)
-[ "${#left[@]}" -gt 0 ] || exit 0
+[ "$count" -gt 0 ] || exit 0
 kill -TERM "${left[@]}" 2> /dev/null || true
 sleep "${GRACE:-10}"
 kill -KILL "${left[@]}" 2> /dev/null || true
-echo "cleared ${#left[@]} processes"
+echo "cleared $count processes"
