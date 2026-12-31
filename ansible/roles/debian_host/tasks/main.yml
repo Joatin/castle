@@ -178,6 +178,25 @@
       kernel.panic = 10
   notify: Reload sysctl
 
+# A panic reboots by itself (above), but a frozen host does not panic: knight
+# stood dead for hours on 2026-12-30 and 31, with nothing in pstore. The
+# chipset's watchdog (iTCO_wdt) resets it when systemd stops answering.
+- name: Create the directory for systemd's own settings
+  ansible.builtin.file:
+    path: /etc/systemd/system.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Reset the machine when it has been frozen for a minute
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/60-watchdog.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (castle, roles/debian_host).
+      [Manager]
+      RuntimeWatchdogSec=60
+  notify: Reexec systemd
+
 - name: Record machine-check errors (rasdaemon)
   ansible.builtin.apt:
     name: rasdaemon

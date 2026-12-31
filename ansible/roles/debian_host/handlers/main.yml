@@ -10,3 +10,7 @@
 - name: Reload firewall
   ansible.builtin.command: nft -f /etc/nftables.conf
   changed_when: true
+
+- name: Reexec systemd
+  ansible.builtin.systemd_service:
+    daemon_reexec: true
