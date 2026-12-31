@@ -55,10 +55,21 @@ def git(*arguments):
 def worktree(name):
     """The session's own checkout. Kept between comments; made again if removed."""
     path = os.path.join(REPO_DIR, ".claude/worktrees", name)
-    git("fetch", "--quiet", "origin", "main")
-    if not os.path.exists(os.path.join(path, ".git")):
-        git("worktree", "prune")
-        git("worktree", "add", "--detach", path, "origin/main")
+    # One at a time: after a restart every open conversation starts at once, and
+    # git refuses all but one of the fetches. The coding agents fetch here too.
+    with open(os.path.join(REPO_DIR, ".git/proposal-session.lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for left in (2, 1, 0):
+            try:
+                git("fetch", "--quiet", "origin", "main")
+                break
+            except subprocess.CalledProcessError:
+                if not left:
+                    raise
+                time.sleep(3)
+        if not os.path.exists(os.path.join(path, ".git")):
+            git("worktree", "prune")
+            git("worktree", "add", "--detach", path, "origin/main")
     return path
 
 
