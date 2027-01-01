@@ -1,0 +1,13 @@
+# Managed by Ansible (castle, roles/upkeep).
+[Unit]
+Description=Send the host's temperatures and power to the collector
+After=rack-telemetry.service
+
+[Service]
+Environment=OTLP_URL=http://127.0.0.1:{{ rack_otlp_http_port }}/v1/metrics
+ExecStart=/usr/local/sbin/rack-sensors
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

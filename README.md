@@ -174,6 +174,10 @@ yq, helm, kubectl, NativeLink, the GitHub runner, the collector).
 `rack-freshness.timer` sends every container's uptime and how long the running Claude Code has been
 behind stable; Flowion alerts on both (its `docs/runbooks/rack.md`).
 
+`rack-sensors.service` sends the host's temperatures, the CPU's and GPU's power draw, the CPU's power
+limit and how long heat has slowed it down, every 30 s. The limit itself is `cpu_power_limit_watts`
+(host_vars), set at every boot by `cpu-power-limit.service`; the unit fails if the BIOS refuses it.
+
 ```sh
 ssh root@192.168.10.80 'agents-idle; journalctl -u claude-upkeep -n 20'   # why no restart yet
 sudo systemctl list-timers 'rack-*'; journalctl -u rack-restarts -n 20     # on knight

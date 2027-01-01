@@ -236,6 +236,41 @@
     daemon_reload: "{{ cpu_max_freq_unit is changed }}"
   when: cpu_max_freq_mhz | int > 0
 
+- name: A limit on CPU power, at every boot ({{ cpu_power_limit_watts }} W, 0 leaves the BIOS's)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/cpu-power-limit.service
+    mode: "0644"
+    # Read back, because a BIOS may lock the limits: then this unit fails.
+    content: |
+      # Managed by Ansible (castle, roles/debian_host): cpu_power_limit_watts.
+      [Unit]
+      Description=Limit the CPU to {{ cpu_power_limit_watts }} W sustained, {{ cpu_power_burst_watts }} W in bursts
+      After=sysinit.target
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      # The driver loads on its own time, a moment after the boot has begun.
+      ExecStartPre=/bin/sh -c 'for i in $$(seq 30); do [ -e /sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw ] && exit 0; sleep 1; done; exit 1'
+      ExecStart=/bin/sh -ec 'cd /sys/class/powercap/intel-rapl:0; \
+        echo {{ (cpu_power_limit_watts | int) * 1000000 }} > constraint_0_power_limit_uw; \
+        echo {{ (cpu_power_burst_watts | int) * 1000000 }} > constraint_1_power_limit_uw; \
+        test "$$(cat constraint_0_power_limit_uw)" -eq {{ (cpu_power_limit_watts | int) * 1000000 }}; \
+        test "$$(cat constraint_1_power_limit_uw)" -eq {{ (cpu_power_burst_watts | int) * 1000000 }}'
+
+      [Install]
+      WantedBy=multi-user.target
+  register: cpu_power_limit_unit
+  when: cpu_power_limit_watts | int > 0
+
+- name: Apply the CPU power limit now and at boot
+  ansible.builtin.systemd:
+    name: cpu-power-limit.service
+    enabled: true
+    state: "{{ 'restarted' if cpu_power_limit_unit is changed else 'started' }}"
+    daemon_reload: "{{ cpu_power_limit_unit is changed }}"
+  when: cpu_power_limit_watts | int > 0
+
 - name: Check disk health
   ansible.builtin.shell: |
     set -o pipefail

@@ -6,7 +6,8 @@
     src: "{{ item }}"
     dest: "/usr/local/sbin/{{ item }}"
     mode: "0755"
-  loop: [rack-restarts, rack-freshness]
+  loop: [rack-restarts, rack-freshness, rack-sensors]
+  register: upkeep_scripts
 
 - name: Install their services and timers
   ansible.builtin.template:
@@ -18,6 +19,8 @@
     - rack-restarts.timer
     - rack-freshness.service
     - rack-freshness.timer
+    - rack-sensors.service
+  register: upkeep_units
 
 - name: Run the timers
   ansible.builtin.systemd:
@@ -26,3 +29,10 @@
     state: started
     daemon_reload: true
   loop: [rack-restarts.timer, rack-freshness.timer]
+
+- name: Send temperatures and power all the time
+  ansible.builtin.systemd:
+    name: rack-sensors.service
+    enabled: true
+    state: "{{ 'restarted' if upkeep_scripts is changed or upkeep_units is changed else 'started' }}"
+    daemon_reload: true

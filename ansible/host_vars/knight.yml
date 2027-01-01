@@ -194,6 +194,13 @@ nativelink_worker_platform_properties:
 # takes the hottest boost off it for a little single-thread speed. 0 removes it.
 cpu_max_freq_mhz: 4900
 
+# The board's BIOS set no power limit at all (4096 W), so in the 12.6 h after the
+# restart of 2026-12-31 the CPU reached its heat limit and slowed itself down for
+# 49 minutes in all. 125 W is Intel's own figure for the 10900K (the owner's
+# choice, 2027-01-01).
+cpu_power_limit_watts: 125
+cpu_power_burst_watts: 200
+
 # knight's own GitHub App, flowion-knight (roles/agent_access). Here, not in the
 # role's defaults, because roles/agents reads them too: once the client id is
 # set, the agents stop logging in with the owner's token. Its private key goes

@@ -1,2 +1,7 @@
 # A ceiling on every CPU's frequency, in MHz, applied at boot; 0 is no ceiling.
 cpu_max_freq_mhz: 0
+
+# What the CPU may draw, in watts: sustained (averaged over about a minute) and
+# in short bursts. 0 leaves the BIOS's own limits alone.
+cpu_power_limit_watts: 0
+cpu_power_burst_watts: 0

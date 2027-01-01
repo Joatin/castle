@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# Managed by Ansible (castle, roles/upkeep).
+"""Sends the host's temperatures and power to the local collector, every 30 s.
+
+rack.temperature{part,sensor}   Cel  part is cpu, ssd or gpu
+rack.power{part}                W    cpu (averaged between two sends) and gpu
+rack.power.limit{part="cpu"}    W    the sustained limit; 4096 means none
+rack.cpu.throttled              s    total since boot that heat slowed the CPU
+
+A service, not a timer: a timer would write four journal lines a minute, and
+the whole host journal goes to production. What cannot be read is not sent,
+never sent as 0; each new problem is printed once.
+"""
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+SYS = os.environ.get("SYS_DIR", "/sys")
+EVERY = int(os.environ.get("EVERY", "30"))
+RAPL = SYS + "/class/powercap/intel-rapl:0/"
+THROTTLED = SYS + "/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms"
+PARTS = {"coretemp": "cpu", "nvme": "ssd"}
+
+
+def read(path):
+    with open(path) as file:
+        return file.read().strip()
+
+
+def temperatures():
+    points = []
+    for chip in sorted(glob.glob(SYS + "/class/hwmon/hwmon*")):
+        part = PARTS.get(read(chip + "/name"))
+        if not part:
+            continue
+        for path in sorted(glob.glob(chip + "/temp*_input")):
+            label = path[:-len("_input")] + "_label"
+            sensor = read(label) if os.path.exists(label) else os.path.basename(path)[:-len("_input")]
+            points.append(({"part": part, "sensor": sensor}, int(read(path)) / 1000))
+    if not points:
+        raise RuntimeError("no sensor found")
+    return points
+
+
+def gpu():
+    """(degrees, watts) of the first graphics card."""
+    answer = subprocess.run(
+        ["nvidia-smi", "--query-gpu=temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
+        check=True, timeout=15, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout
+    degrees, watts = answer.splitlines()[0].split(",")
+    return float(degrees), float(watts)
+
+
+def energy():
+    return time.monotonic(), int(read(RAPL + "energy_uj"))
+
+
+def watts(before, after, wraps_at):
+    used = after[1] - before[1]
+    if used < 0:  # the counter starts over at wraps_at
+        used += wraps_at
+    return used / 1e6 / (after[0] - before[0])
+
+
+def metric(name, unit, points, total=False):
+    now = str(time.time_ns())
+    data = {"dataPoints": [
+        {"timeUnixNano": now, "asDouble": float(value),
+         "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in labels.items()]}
+        for labels, value in points]}
+    if total:
+        data.update(aggregationTemporality=2, isMonotonic=True)
+    return {"name": name, "unit": unit, "sum" if total else "gauge": data}
+
+
+def send(metrics):
+    body = json.dumps({"resourceMetrics": [{"resource": {}, "scopeMetrics": [
+        {"scope": {"name": "castle.sensors"}, "metrics": metrics}]}]}).encode()
+    request = urllib.request.Request(os.environ["OTLP_URL"], body, {"Content-Type": "application/json"})
+    urllib.request.urlopen(request, timeout=15).read()
+
+
+def main():
+    has_gpu, before, told = shutil.which("nvidia-smi"), None, {}
+
+    def attempt(what, work):
+        try:
+            result = work()
+        except Exception as error:
+            if told.get(what) != str(error):
+                print("%s: %s" % (what, error), file=sys.stderr, flush=True)
+            told[what] = str(error)
+            return None
+        if told.pop(what, None):
+            print("%s: works again" % what, flush=True)
+        return result
+
+    while True:
+        began = time.monotonic()
+        heat, power, metrics = attempt("temperatures", temperatures) or [], [], []
+        card = attempt("graphics card", gpu) if has_gpu else None
+        if card:
+            heat.append(({"part": "gpu", "sensor": "GPU"}, card[0]))
+            power.append(({"part": "gpu"}, card[1]))
+        after = attempt("processor power", energy)
+        if before and after:
+            power.append(({"part": "cpu"}, watts(before, after, int(read(RAPL + "max_energy_range_uj")))))
+        before = after
+        limit = attempt("power limit", lambda: int(read(RAPL + "constraint_0_power_limit_uw")) / 1e6)
+        throttled = attempt("throttling", lambda: int(read(THROTTLED)) / 1000)
+        if heat:
+            metrics.append(metric("rack.temperature", "Cel", heat))
+        if power:
+            metrics.append(metric("rack.power", "W", power))
+        if limit is not None:
+            metrics.append(metric("rack.power.limit", "W", [({"part": "cpu"}, limit)]))
+        if throttled is not None:
+            metrics.append(metric("rack.cpu.throttled", "s", [({}, throttled)], total=True))
+        if metrics:
+            attempt("sending", lambda: send(metrics))
+        if "--once" in sys.argv:
+            return 1 if told else 0
+        time.sleep(max(1, EVERY - (time.monotonic() - began)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
