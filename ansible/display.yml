@@ -2,5 +2,10 @@
 # knight: ansible-playbook display.yml -K
 - name: The rack display on the Raspberry Pi
   hosts: displays
+  vars_files:
+    # The collector's version, door and password file, in one place for the whole rack.
+    - roles/rack_telemetry/defaults/main.yml
   roles:
     - rack_display
+    # After the screen: a fault here must not keep the screen dark.
+    - pi_base

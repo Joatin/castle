@@ -385,6 +385,13 @@ down*, a running deploy (blue), *Nothing critical*. A number that is missing or 
 is a dash. Logs: `journalctl -u rack-display -u rack-screen` on the Pi. To take the
 links back, turn off sharing on the two dashboards in Grafana.
 
+The Pi looks after itself (`roles/pi_base`). It restarts when frozen for 15 seconds,
+updates at 04:00, starts the browser afresh after that, and restarts at 05:00 if an
+update needs it. Its logs live in memory to spare the card, and go to Grafana with its
+health through knight's telemetry door, with the same password: `job="rack-display"`,
+and `{service_name="rack-display"}` in Loki. Flowion's `RackDisplaySilent` says when it
+has gone quiet.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac

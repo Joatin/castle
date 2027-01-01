@@ -7,6 +7,8 @@
 # the release's asset digest on GitHub, read 2026-12-20.
 rack_telemetry_version: "0.132.0"
 rack_telemetry_sha256: 900592d6366e1aad709193b358db31424a285eb6aaaebd57f0515d8cebe9e25e
+# The same release for the Raspberry Pi (roles/pi_base), read 2027-01-01.
+rack_telemetry_sha256_arm64: a61d50dae3da4a87643e6748ccd450abe5539260d839183a6e36d2940f9e8bf7
 
 # The door (Flowion infra/charts/rack-telemetry-ingress) and its one user.
 rack_telemetry_endpoint: https://rack-telemetry.flowion.io

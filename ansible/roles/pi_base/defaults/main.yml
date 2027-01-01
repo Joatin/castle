@@ -1,0 +1,11 @@
+# What keeps a Raspberry Pi in the rack running with nobody looking after it: it
+# restarts itself when frozen, updates itself at night, and tells production how it
+# is. Uses roles/rack_telemetry's version, door and password (display.yml loads them).
+
+# Its name in production: job="rack-display" in Grafana, {service_name="rack-display"}
+# in Loki. Flowion's alert RackDisplaySilent asks for exactly this.
+pi_base_telemetry_name: display
+
+# Updates start here, and a restart they need happens an hour later.
+pi_base_update_time: "04:00"
+pi_base_reboot_time: "05:00"

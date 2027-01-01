@@ -1,0 +1,87 @@
+# Managed by Ansible (castle, roles/pi_base). The same door as knight's collector
+# (roles/rack_telemetry), with only what a Pi has: its own health and its own log.
+extensions:
+  basicauth/door:
+    client_auth:
+      username: {{ rack_telemetry_user }}
+      password: ${env:RACK_TELEMETRY_PASSWORD}
+  file_storage:
+    directory: /run/rack-telemetry
+
+receivers:
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.time: { enabled: false }
+          system.cpu.utilization: { enabled: true }
+      load: {}
+      memory:
+        metrics:
+          system.memory.utilization: { enabled: true }
+      filesystem:
+        include_fs_types: { fs_types: [ext4, vfat], match_type: strict }
+        metrics:
+          system.filesystem.utilization: { enabled: true }
+      network: {}
+
+  # In memory (journald.conf.d/60-memory.conf), so empty at every boot: reading from
+  # the beginning sends each boot's log once.
+  journald:
+    directory: /run/log/journal
+    priority: info
+    start_at: beginning
+    storage: file_storage
+
+processors:
+  resource:
+    attributes:
+      - { key: service.name, value: {{ pi_base_telemetry_name }}, action: upsert }
+      - { key: service.instance.id, value: {{ inventory_hostname }}, action: upsert }
+      - { key: host.name, value: {{ inventory_hostname }}, action: upsert }
+  # As on knight: the message as the body, the unit and priority beside it.
+  transform/journal:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["unit"], log.body["_SYSTEMD_UNIT"]) where IsMap(log.body) and log.body["_SYSTEMD_UNIT"] != nil
+          - set(log.attributes["identifier"], log.body["SYSLOG_IDENTIFIER"]) where IsMap(log.body) and log.body["SYSLOG_IDENTIFIER"] != nil
+          - set(log.attributes["priority"], log.body["PRIORITY"]) where IsMap(log.body) and log.body["PRIORITY"] != nil
+          - set(log.severity_number, 21) where log.attributes["priority"] == "0" or log.attributes["priority"] == "1" or log.attributes["priority"] == "2"
+          - set(log.severity_number, 17) where log.attributes["priority"] == "3"
+          - set(log.severity_number, 13) where log.attributes["priority"] == "4"
+          - set(log.severity_number, 9) where log.attributes["priority"] == "5" or log.attributes["priority"] == "6"
+          - set(log.body, log.body["MESSAGE"]) where IsMap(log.body) and log.body["MESSAGE"] != nil
+  batch:
+    timeout: 15s
+
+exporters:
+  otlphttp/door:
+    endpoint: {{ rack_telemetry_endpoint }}
+    auth:
+      authenticator: basicauth/door
+    compression: gzip
+    sending_queue:
+      enabled: true
+      # The door allows 4 requests at once from the whole house; knight uses 2.
+      num_consumers: 1
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+
+service:
+  extensions: [basicauth/door, file_storage]
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    metrics:
+      receivers: [hostmetrics]
+      processors: [resource, batch]
+      exporters: [otlphttp/door]
+    logs:
+      receivers: [journald]
+      processors: [resource, transform/journal, batch]
+      exporters: [otlphttp/door]

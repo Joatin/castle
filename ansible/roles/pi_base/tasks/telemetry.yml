@@ -1,0 +1,66 @@
+- name: Read the door's password on the machine running Ansible
+  ansible.builtin.set_fact:
+    rack_telemetry_password: "{{ lookup('ansible.builtin.file', rack_telemetry_password_file, errors='ignore') | default('', true) | trim }}"
+  no_log: true
+
+- name: Stop when there is no password
+  ansible.builtin.assert:
+    that: rack_telemetry_password | length > 0
+    fail_msg: "No password in {{ rack_telemetry_password_file }}: see README, Telemetry."
+    quiet: true
+
+- name: Make the collector's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ rack_telemetry_dir }}", mode: "0700" }
+    - { path: "{{ rack_telemetry_state_dir }}", mode: "0700" }
+    - { path: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}", mode: "0755" }
+
+- name: Download the collector, the same version as knight's
+  ansible.builtin.get_url:
+    url: "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{{ rack_telemetry_version }}/otelcol-contrib_{{ rack_telemetry_version }}_linux_arm64.tar.gz"
+    dest: "{{ rack_telemetry_state_dir }}/otelcol-contrib_{{ rack_telemetry_version }}.tar.gz"
+    checksum: "sha256:{{ rack_telemetry_sha256_arm64 }}"
+    mode: "0600"
+
+- name: Unpack it
+  ansible.builtin.unarchive:
+    src: "{{ rack_telemetry_state_dir }}/otelcol-contrib_{{ rack_telemetry_version }}.tar.gz"
+    dest: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}"
+    remote_src: true
+    include: [otelcol-contrib]
+    creates: "/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}/otelcol-contrib"
+  notify: Restart rack-telemetry
+
+- name: Write its configuration
+  ansible.builtin.template:
+    src: collector.yaml.j2
+    dest: "{{ rack_telemetry_dir }}/config.yaml"
+    mode: "0600"
+  notify: Restart rack-telemetry
+
+- name: Write the door's password, root-only
+  ansible.builtin.copy:
+    dest: "{{ rack_telemetry_dir }}/env"
+    mode: "0600"
+    content: |
+      RACK_TELEMETRY_PASSWORD={{ rack_telemetry_password }}
+  no_log: true
+  notify: Restart rack-telemetry
+
+- name: Install the service
+  ansible.builtin.template:
+    src: rack-telemetry.service.j2
+    dest: /etc/systemd/system/rack-telemetry.service
+    mode: "0644"
+  notify: Restart rack-telemetry
+
+- name: Run it now and at every boot
+  ansible.builtin.systemd_service:
+    name: rack-telemetry
+    enabled: true
+    state: started
+    daemon_reload: true

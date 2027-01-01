@@ -27,7 +27,7 @@
 
 - name: Install the browser, the full-screen window and ping
   ansible.builtin.apt:
-    name: [chromium, cage, seatd, iputils-ping, unattended-upgrades]
+    name: [chromium, cage, seatd, iputils-ping]
     state: present
     update_cache: true
     cache_valid_time: 86400

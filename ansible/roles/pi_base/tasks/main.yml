@@ -1,0 +1,98 @@
+- name: Create the directories for systemd's own settings
+  ansible.builtin.file:
+    path: "/etc/systemd/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [system.conf.d, journald.conf.d, system/apt-daily-upgrade.timer.d, system/apt-daily-upgrade.service.d]
+
+- name: Restart the Pi when it has been frozen for 15 seconds
+  ansible.builtin.copy:
+    dest: /etc/systemd/system.conf.d/60-watchdog.conf
+    mode: "0644"
+    # 15 s is the most the Pi's watchdog chip can count.
+    content: |
+      # Managed by Ansible (castle, roles/pi_base).
+      [Manager]
+      RuntimeWatchdogSec=15
+  notify: Reexec systemd
+
+- name: Restart it after a kernel panic too
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-panic.conf
+    mode: "0644"
+    content: |
+      kernel.panic = 10
+  notify: Reload sysctl
+
+- name: Keep logs in memory, to spare the card (production keeps the history)
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/60-memory.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (castle, roles/pi_base).
+      [Journal]
+      Storage=volatile
+      RuntimeMaxUse=64M
+  notify: Restart journald
+
+- name: Install automatic updates
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Update every night
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    mode: "0644"
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      APT::Periodic::AutocleanInterval "7";
+
+- name: Take Debian's and Raspberry Pi's updates, and restart when one needs it
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/60pi-base
+    mode: "0644"
+    # The kernel and the browser come from Raspberry Pi's archive, which Debian's
+    # own list of sources leaves out.
+    content: |
+      // Managed by Ansible (castle, roles/pi_base).
+      Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename}";
+        "origin=Debian,codename=${distro_codename}-updates";
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+        "origin=Raspberry Pi Foundation,codename=${distro_codename}";
+      };
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "{{ pi_base_reboot_time }}";
+      Unattended-Upgrade::Remove-Unused-Dependencies "true";
+
+- name: At night, not in the morning
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/apt-daily-upgrade.timer.d/60-night.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (castle, roles/pi_base).
+      [Timer]
+      OnCalendar=
+      OnCalendar=*-*-* {{ pi_base_update_time }}
+      RandomizedDelaySec=10m
+  notify: Restart the update timer
+
+- name: Start the screen's browser afresh after each night's updates
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/apt-daily-upgrade.service.d/60-screen.conf
+    mode: "0644"
+    # A browser left running through its own update misbehaves, and a page that
+    # has crashed stays crashed until something restarts it.
+    content: |
+      # Managed by Ansible (castle, roles/pi_base).
+      [Service]
+      ExecStartPost=-/usr/bin/systemctl try-restart rack-screen.service
+  notify: Restart the update timer
+
+- name: Send logs and health to production
+  ansible.builtin.include_tasks: telemetry.yml

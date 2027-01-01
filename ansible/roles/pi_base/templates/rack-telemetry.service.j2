@@ -1,0 +1,20 @@
+# Managed by Ansible (castle, roles/pi_base).
+[Unit]
+Description=Push this Pi's logs and health to production's telemetry door (Flowion ADR-0471)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile={{ rack_telemetry_dir }}/env
+ExecStart=/usr/local/lib/otelcol-contrib-{{ rack_telemetry_version }}/otelcol-contrib --config={{ rack_telemetry_dir }}/config.yaml
+# The place in the journal. In memory, like the journal itself, and kept when only
+# this service restarts.
+RuntimeDirectory=rack-telemetry
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartSec=10
+MemoryMax=300M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
