@@ -9,3 +9,7 @@ cpu_power_burst_watts: 0
 # Kernel modules for the board's own sensor chip (fan speeds and controls, board
 # temperature). The kernel does not load these by itself.
 board_sensor_modules: []
+
+# Headers of that chip (fanN/pwmN) that always run at full speed, instead of
+# following the BIOS's curve. Needs board_sensor_modules.
+board_fans_full_speed: []

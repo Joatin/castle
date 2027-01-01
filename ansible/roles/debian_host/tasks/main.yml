@@ -286,6 +286,38 @@
   changed_when: "'loaded' in board_sensor_modprobe.stdout"
   loop: "{{ board_sensor_modules }}"
 
+- name: Fans that always run at full speed, at every boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/board-fans.service
+    mode: "0644"
+    # pwmN_enable 0 is the chip's own full speed: it holds if Linux freezes.
+    content: |
+      # Managed by Ansible (castle, roles/debian_host): board_fans_full_speed.
+      [Unit]
+      Description=Run fan headers {{ board_fans_full_speed | join(', ') }} at full speed
+      After=systemd-modules-load.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/bin/sh -ec 'cd "$$(dirname "$$(grep -l ^nct /sys/class/hwmon/hwmon*/name)")"; \
+        for n in {{ board_fans_full_speed | join(' ') }}; do \
+          echo 0 > pwm$${n}_enable; test "$$(cat pwm$${n}_enable)" -eq 0; \
+        done'
+
+      [Install]
+      WantedBy=multi-user.target
+  register: board_fans_unit
+  when: board_fans_full_speed | length > 0
+
+- name: Apply the fan speeds now and at boot
+  ansible.builtin.systemd:
+    name: board-fans.service
+    enabled: true
+    state: "{{ 'restarted' if board_fans_unit is changed else 'started' }}"
+    daemon_reload: "{{ board_fans_unit is changed }}"
+  when: board_fans_full_speed | length > 0
+
 - name: Check disk health
   ansible.builtin.shell: |
     set -o pipefail
