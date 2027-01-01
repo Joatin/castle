@@ -5,7 +5,7 @@
 rack.temperature{part,sensor}   Cel  part is cpu, ssd, gpu or board
 rack.fan.speed{sensor}          rpm  each header where a fan has turned since start
 rack.power{part}                W    cpu (averaged between two sends) and gpu
-rack.power.limit{part="cpu"}    W    the sustained limit; 4096 means none
+rack.power.limit{part}          W    the CPU's sustained limit (4096 means none) and the GPU's
 rack.cpu.throttled              s    total since boot that heat slowed the CPU
 
 A service, not a timer: a timer would write four journal lines a minute, and
@@ -66,12 +66,11 @@ def fans(turned):
 
 
 def gpu():
-    """(degrees, watts) of the first graphics card."""
+    """(degrees, watts, limit in watts) of the first graphics card."""
     answer = subprocess.run(
-        ["nvidia-smi", "--query-gpu=temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
+        ["nvidia-smi", "--query-gpu=temperature.gpu,power.draw,power.limit", "--format=csv,noheader,nounits"],
         check=True, timeout=15, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout
-    degrees, watts = answer.splitlines()[0].split(",")
-    return float(degrees), float(watts)
+    return tuple(float(value) for value in answer.splitlines()[0].split(","))
 
 
 def energy():
@@ -120,11 +119,12 @@ def main():
 
     while True:
         began = time.monotonic()
-        heat, power, metrics = attempt("temperatures", temperatures) or [], [], []
+        heat, power, limits, metrics = attempt("temperatures", temperatures) or [], [], [], []
         card = attempt("graphics card", gpu) if has_gpu else None
         if card:
             heat.append(({"part": "gpu", "sensor": "GPU"}, card[0]))
             power.append(({"part": "gpu"}, card[1]))
+            limits.append(({"part": "gpu"}, card[2]))
         after = attempt("processor power", energy)
         if before and after:
             power.append(({"part": "cpu"}, watts(before, after, int(read(RAPL + "max_energy_range_uj")))))
@@ -139,7 +139,9 @@ def main():
         if power:
             metrics.append(metric("rack.power", "W", power))
         if limit is not None:
-            metrics.append(metric("rack.power.limit", "W", [({"part": "cpu"}, limit)]))
+            limits.append(({"part": "cpu"}, limit))
+        if limits:
+            metrics.append(metric("rack.power.limit", "W", limits))
         if throttled is not None:
             metrics.append(metric("rack.cpu.throttled", "s", [({}, throttled)], total=True))
         if metrics:

@@ -106,6 +106,9 @@ containers:
 # The NVIDIA driver on the host (roles/nvidia_host) and the same version's
 # libraries in nebula (roles/nebula). Held in both; bump here, then reboot.
 nvidia_driver_version: "550.163.01-2"
+# The card's own limit is 280 W, all of it heat in a 4U case next to the CPU's
+# cooler (the owner's choice, 2027-01-01). Training gets somewhat slower.
+nvidia_power_limit_watts: 200
 
 # NativeLink in the nativelink container: cache, scheduler and worker in one
 # process (roles/nativelink). Bazel reaches it at grpc://<nativelink's IP>:50051.
@@ -199,7 +202,9 @@ cpu_max_freq_mhz: 4900
 # 49 minutes in all. 125 W is Intel's own figure for the 10900K (the owner's
 # choice, 2027-01-01).
 cpu_power_limit_watts: 125
-cpu_power_burst_watts: 200
+# Bursts too: at 200 W it reached 100 C within half a minute (2027-01-01), on a
+# cooler that may need reseating. Raise it again once the cooler keeps up.
+cpu_power_burst_watts: 125
 
 # The ROG MAXIMUS XII HERO (WI-FI)'s Nuvoton chip. The driver knows this board
 # by name and reaches the chip through ASUS's own interface, so it needs no

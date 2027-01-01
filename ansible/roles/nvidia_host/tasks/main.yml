@@ -102,3 +102,38 @@
 - name: Card
   ansible.builtin.debug:
     msg: "{{ nvidia_smi.stdout }}"
+
+- name: A limit on the card's power, at every boot ({{ nvidia_power_limit_watts }} W, 0 is the card's own)
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/gpu-power-limit.service
+    mode: "0644"
+    # Persistence mode first: without it the driver lets go of the card when the
+    # last program using it ends, and forgets the limit. Debian's
+    # nvidia-persistenced would do that, but it starts before the device nodes
+    # exist and fails at every boot.
+    content: |
+      # Managed by Ansible (castle, roles/nvidia_host): nvidia_power_limit_watts.
+      [Unit]
+      Description=Limit the graphics card to {{ nvidia_power_limit_watts }} W
+      Requires=nvidia-uvm-nodes.service
+      After=nvidia-uvm-nodes.service
+
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/bin/nvidia-smi -pm 1
+      ExecStart=/usr/bin/nvidia-smi -pl {{ nvidia_power_limit_watts }}
+      ExecStart=/bin/sh -c 'nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | grep -q "^{{ nvidia_power_limit_watts }}[.]"'
+
+      [Install]
+      WantedBy=multi-user.target
+  register: nvidia_power_limit_unit
+  when: nvidia_power_limit_watts | int > 0
+
+- name: Apply the card's power limit now and at boot
+  ansible.builtin.systemd:
+    name: gpu-power-limit.service
+    enabled: true
+    state: "{{ 'restarted' if nvidia_power_limit_unit is changed else 'started' }}"
+    daemon_reload: "{{ nvidia_power_limit_unit is changed }}"
+  when: nvidia_power_limit_watts | int > 0

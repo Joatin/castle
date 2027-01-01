@@ -24,3 +24,6 @@ nvidia_host_tools:
 # Installing the driver for the first time needs a reboot (nouveau holds the
 # card until then). Every container autostarts afterwards.
 nvidia_allow_reboot: true
+
+# What the card may draw, in watts; 0 leaves its own default.
+nvidia_power_limit_watts: 0
