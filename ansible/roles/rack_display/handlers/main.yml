@@ -1,0 +1,11 @@
+- name: Restart rack-display
+  ansible.builtin.systemd:
+    name: rack-display
+    state: restarted
+    daemon_reload: true
+
+- name: Restart rack-screen
+  ansible.builtin.systemd:
+    name: rack-screen
+    state: restarted
+    daemon_reload: true

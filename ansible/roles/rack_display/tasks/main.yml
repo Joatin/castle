@@ -1,0 +1,108 @@
+- name: Check that this is a Raspberry Pi system on Debian 13 (trixie)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts["distribution"] in ["Debian", "Raspbian"]
+      - ansible_facts["distribution_release"] == "trixie"
+    fail_msg: Write the card again with Raspberry Pi OS Lite (64-bit), the version based on Debian 13 "trixie".
+
+- name: Read the two dashboard links on the machine running Ansible
+  ansible.builtin.set_fact:
+    rack_display_links: "{{ (lookup('ansible.builtin.file', rack_display_links_file, errors='ignore') | default('', true)).split() }}"
+  no_log: true
+
+- name: Say what is missing when there are no links yet
+  ansible.builtin.debug:
+    msg: >-
+      No links in {{ rack_display_links_file }}, so the screen will say it
+      cannot reach Flowion. Knight is still watched. See README, "The rack display".
+  when: rack_display_links | length < 2
+
+- name: Set the hostname from the inventory
+  ansible.builtin.hostname:
+    name: "{{ inventory_hostname }}"
+
+- name: Set the timezone, which the clock on the screen shows
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Install the browser, the full-screen window and ping
+  ansible.builtin.apt:
+    name: [chromium, cage, seatd, iputils-ping, unattended-upgrades]
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+
+- name: Create the user that owns the screen, with no password
+  ansible.builtin.user:
+    name: "{{ rack_display_user }}"
+    groups: [video, render, input]
+    append: true
+    shell: /usr/sbin/nologin
+    password_lock: true
+
+- name: Create the page's directory
+  ansible.builtin.file:
+    path: /usr/local/share/rack-display
+    state: directory
+    mode: "0755"
+
+- name: Fetch the fonts
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "/usr/local/share/rack-display/{{ item.file }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    mode: "0644"
+  loop: "{{ rack_display_fonts }}"
+  loop_control:
+    label: "{{ item.file }}"
+
+- name: Install the page
+  ansible.builtin.copy:
+    src: index.html
+    dest: /usr/local/share/rack-display/index.html
+    mode: "0644"
+  notify: Restart rack-screen
+
+- name: Install the collector
+  ansible.builtin.copy:
+    src: rack-display.py
+    dest: /usr/local/lib/rack-display.py
+    mode: "0755"
+  notify: Restart rack-display
+
+- name: Write its settings, root-only
+  ansible.builtin.template:
+    src: rack-display.env.j2
+    dest: /etc/rack-display.env
+    mode: "0600"
+  no_log: true
+  notify: Restart rack-display
+
+- name: Install both services
+  ansible.builtin.template:
+    src: "{{ item }}.service.j2"
+    dest: "/etc/systemd/system/{{ item }}.service"
+    mode: "0644"
+  loop: [rack-display, rack-screen]
+  notify: ["Restart rack-display", "Restart rack-screen"]
+
+- name: Never blank the screen
+  ansible.builtin.lineinfile:
+    path: /boot/firmware/cmdline.txt
+    backrefs: true
+    regexp: '^((?!.*\bconsoleblank=).*)$'
+    line: '\1 consoleblank=0'
+
+- name: Keep the login prompt off the screen
+  ansible.builtin.systemd:
+    name: getty@tty1.service
+    enabled: false
+    masked: true
+
+- name: Start both now and at every boot
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [rack-display, rack-screen]

@@ -1,0 +1,26 @@
+# The rack's screen: a Raspberry Pi 4 that shows production's health and whether
+# knight is up. It asks each of them itself, so it keeps working when either is down.
+
+# The two links it reads production through (Flowion ADR-0518): the last part of
+# each shared dashboard's address, one per line, "rack-display" first and
+# "rack-display-history" second. A link can read only the totals on its dashboard.
+# On the machine running Ansible; never in git. Without the file the screen starts
+# and says it cannot reach Flowion.
+rack_display_links_file: "{{ lookup('env', 'HOME') }}/.config/castle/rack-display/links"
+rack_display_grafana_url: https://grafana.flowion.io
+
+# Asked over the rack's network, never through production.
+rack_display_knight_address: 192.168.10.2
+rack_display_farm_status_url: http://192.168.10.196:50051/status
+
+rack_display_port: 8090
+rack_display_user: display
+
+# Flowion's own font files, same version and checksums as its MODULE.bazel.
+rack_display_fonts:
+  - file: inter.woff2
+    url: https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5.3.0/files/inter-latin-wght-normal.woff2
+    sha256: 3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62
+  - file: grotesk.woff2
+    url: https://cdn.jsdelivr.net/npm/@fontsource-variable/space-grotesk@5.3.0/files/space-grotesk-latin-wght-normal.woff2
+    sha256: 0640890476fc1198ab4de571fb658de443c4d85b66466ec09534a8737ab1ce9d

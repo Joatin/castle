@@ -1,0 +1,25 @@
+# Managed by Ansible (castle, roles/rack_display). One full-screen browser and no
+# desktop. It starts by itself after a power cut and again if it ever stops.
+[Unit]
+Description=Show the rack display on the screen
+Wants=rack-display.service systemd-logind.service
+After=rack-display.service systemd-user-sessions.service systemd-logind.service
+Conflicts=getty@tty1.service
+
+[Service]
+User={{ rack_display_user }}
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+ExecStart=/usr/bin/cage -d -- /usr/bin/chromium --kiosk --ozone-platform=wayland --noerrdialogs --no-first-run --disable-infobars --disable-session-crashed-bubble --disable-translate --password-store=basic --user-data-dir=/run/rack-screen/profile http://127.0.0.1:{{ rack_display_port }}/
+# The profile is in memory: a power cut cannot damage it, and the card is not worn.
+RuntimeDirectory=rack-screen
+RuntimeDirectoryMode=0700
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

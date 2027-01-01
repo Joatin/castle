@@ -366,6 +366,25 @@ runs an OpenTelemetry collector on knight as root and pushes to
 - **An outage** of the door or the uplink queues to disk
   (`/var/lib/rack-telemetry`) and is sent when it is back.
 
+## The rack display
+
+A 7" screen run by a Raspberry Pi 4 (`roles/rack_display`, `display.yml`). It asks
+production and knight itself, so it keeps showing one when the other is down.
+
+1. With Raspberry Pi Imager, write **Raspberry Pi OS Lite (64-bit)**, the Debian 13
+   version, to a card of 16 GB or more. In its settings: hostname `rackdisplay`, user
+   `joatin` with a password, SSH with your public key, and Wi-Fi if it gets no cable.
+2. Put the Pi on the **Rack** network in UniFi: from any other it cannot reach knight.
+3. Put the two dashboard links in `~/.config/castle/rack-display/links` (see
+   `roles/rack_display/defaults/main.yml`). They are secrets, never committed.
+4. Run it: `cd ansible && ansible-playbook display.yml -K`
+
+What the screen says, most important first: a critical alert (red), *Can't reach
+Flowion* (no answer for 90 seconds; Grafana restarts take about a minute), *Knight is
+down*, a running deploy (blue), *Nothing critical*. A number that is missing or too old
+is a dash. Logs: `journalctl -u rack-display -u rack-screen` on the Pi. To take the
+links back, turn off sharing on the two dashboards in Grafana.
+
 ## Security
 
 - **Before the first run**, check `ssh_allowed_cidrs` in `group_vars/all.yml`: only the admin Mac

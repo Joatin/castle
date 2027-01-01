@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rack display</title>
+<!-- The rack's screen. Design: Flowion docs/product/design/decisions.md, "Rack
+     display". Drawn at 1024 x 600 and scaled to whatever the panel is. A number
+     that is too old or missing is a dash, never the last one shown as new. -->
+<style>
+@font-face{font-family:Grotesk;src:url(/grotesk.woff2);font-weight:300 700}
+@font-face{font-family:Inter;src:url(/inter.woff2);font-weight:100 900}
+:root{--ground:#060a14;--card:#0b1219;--line:#1d2b31;--star:#ecfdf5;--dim:#9bb1ac;--em:#6ee7b7;--amb:#fbbf24}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;cursor:none}
+#s{position:absolute;left:50%;top:50%;width:1024px;height:600px;transform-origin:0 0;overflow:hidden;background:var(--ground);color:var(--star);font-family:Inter,sans-serif}
+.g{font-family:Grotesk,sans-serif;font-weight:600;letter-spacing:-.02em;white-space:nowrap}
+.d{color:var(--dim)}
+.top{position:absolute;left:20px;right:20px;top:0;height:76px;display:flex;align-items:center;gap:14px;white-space:nowrap}
+.top h1{margin:0;font-size:34px;overflow:hidden;text-overflow:ellipsis}
+.fill{flex:1}
+.grid{position:absolute;left:20px;right:20px;top:76px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.tile{position:relative;height:218px;overflow:hidden;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px 16px 0}
+.tile svg.c{position:absolute;left:0;bottom:0}
+.head{display:flex;justify-content:space-between;font-size:25px;line-height:1.2;color:var(--dim);white-space:nowrap}
+.head small{font-size:22px}
+.big{font-size:62px;line-height:1.1}.unit{font-family:Inter,sans-serif;font-weight:500;letter-spacing:0;font-size:25px;color:var(--dim);padding-left:8px}
+.two{display:flex;gap:22px;align-items:baseline}
+.api{display:flex;gap:34px;margin-top:2px;font-size:24px}.api .g{font-size:50px;line-height:1.1}
+.names{height:90px;overflow:hidden;margin-top:8px;font-size:24px}
+.names p{margin:0;height:30px;line-height:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.names i{display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--amb);margin-right:10px;vertical-align:3px}
+.foot{position:absolute;left:0;right:0;bottom:0;height:56px;border-top:2px solid var(--line);overflow:hidden;display:flex;align-items:center;font-size:27px}
+.run{display:flex;flex:none;animation:run 45s linear infinite}@keyframes run{to{transform:translateX(-50%)}}
+.run span{white-space:nowrap;padding-left:20px;padding-right:24px}.run b{padding-left:10px}
+.wave{display:none;position:absolute;inset:0;background:#15389a;animation:wave 5s ease-in-out infinite}@keyframes wave{50%{opacity:.25}}
+.prog{display:none;position:absolute;left:0;top:70px;width:100%;height:4px;background:#1e3a8a}.prog div{height:4px;background:#dbeafe;transition:width 1s}
+.blue{--card:rgba(6,14,34,.72)!important;--line:#24408a!important;--dim:#b8c9e6!important}.blue .wave,.blue .prog{display:block}
+.red{display:none;position:absolute;inset:0;background:#2b060b;color:#fff}.alarm .red{display:block}
+.frame{position:absolute;inset:0;border:12px solid #ef4444;animation:wave 2.4s ease-in-out infinite}
+.rt{position:absolute;left:0;right:0;top:0;height:80px;padding:0 30px;background:#dc2626;display:flex;align-items:center;gap:16px;font-size:38px}
+.rt div:first-child{background:#0d1a1c;border-radius:10px;padding:4px}
+.say{position:absolute;left:36px;right:36px;top:80px;height:350px;display:flex;flex-direction:column;justify-content:center;gap:14px}.red h2{margin:0;font-size:72px;line-height:1.1;white-space:normal}
+.red .more{font-size:30px;line-height:1.35;color:#fecaca}
+.cells{position:absolute;left:36px;right:36px;top:430px;border-top:2px solid #7f1d1d;padding-top:22px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;color:#fecaca;font-size:25px}.cells .g{font-size:46px;line-height:1.1;color:#fff}
+</style>
+<div id="s">
+  <div class="wave"></div>
+  <div class="top"><div id="face"></div><h1 class="g" id="title"></h1><span id="step" style="font-size:24px"></span><div class="fill"></div>
+    <span class="d" style="font-size:24px">Uptime, 30 d <span class="g" id="up" style="font-size:32px;color:var(--star)">–</span></span><span class="g clock" style="font-size:38px;margin-left:10px"></span></div>
+  <div class="prog"><div></div></div>
+  <div class="grid">
+    <div class="tile"><div class="head">Alerts</div><div class="two"><span><span class="g big" id="crit">–</span><span class="unit">critical</span></span><span><span class="g big" id="other">–</span><span class="unit">other</span></span></div><div class="names" id="names"></div></div>
+    <div class="tile"><div class="head">API speed<small>3 h</small></div><div class="api"><div><div class="g" id="gq">–</div><span class="d">GraphQL</span></div><div><div class="g" id="pb">–</div><span class="d">Protobuf</span></div></div><svg class="c" id="cgq" width="316" height="78"></svg></div>
+    <div class="tile"><div class="head">Active users<small>90 d</small></div><div class="g big" id="mau">–</div><svg class="c" id="cmau" width="316" height="96"></svg></div>
+    <div class="tile"><div class="head">Cluster CPU<small>3 h</small></div><div class="g big" id="cpu">–</div><svg class="c" id="ccpu" width="316" height="96"></svg></div>
+    <div class="tile"><div class="head">Cluster memory<small>3 h</small></div><div class="g big" id="mem">–</div><svg class="c" id="cmem" width="316" height="96"></svg></div>
+    <div class="tile"><div class="head">Builds<small>3 h</small></div><div class="g big" id="bld">–</div><svg class="c" id="cbld" width="316" height="96"></svg></div>
+  </div>
+  <div class="foot"><div class="run" id="run"></div></div>
+  <div class="red"><div class="frame"></div><div class="rt"><div id="face2"></div><span class="g" id="rtitle">Critical alert</span><div class="fill"></div><span class="g clock"></span></div>
+    <div class="say"><h2 class="g" id="what"></h2><div class="more" id="more"></div></div>
+    <div class="cells"><div>Firing for<div class="g" id="rfor"></div></div><div>Other alerts<div class="g" id="roth"></div></div><div>GraphQL<div class="g" id="rgq"></div></div><div>Cluster CPU<div class="g" id="rcpu"></div></div></div></div>
+</div>
+<script>
+const $=i=>document.getElementById(i), W=316
+// What a critical alert means, in plain words. An alert not listed here shows its own name.
+const WORDS={ServiceAvailabilityDegraded:"A service is down",CriticalDependencyUnavailable:"Something we depend on is down",ControlPlanePipelineDegraded:"The control pipeline is struggling",EventSourcingRuntimeDegraded:"Events are not being processed",StaffAuditWriteFailing:"The staff audit log cannot write",SentinelDown:"The sentinel has stopped checking",CommandEndpointFastBurn:"Charger commands are failing",ConsoleReadsFastBurn:"Console is slow",FleetConnectivityFastBurn:"Chargers are dropping off",SessionStartFastBurn:"Charging is not starting"}
+// Names too long for the panel, shortened.
+const SHORT={AuthPrivilegedBelowMinimum:"Admin sign-in factors",ObservabilityPipelineDegraded:"Metrics pipeline",OcppTransactionResendsSustained:"Resent transactions",WorkloadRestartLooping:"Service restarting",SentinelCycleFailing:"Sentinel check failing",SentinelEnergyViolation:"Energy check failing",SentinelHomeHistoryMissing:"Home history missing",SentinelHomeNightMissed:"Home night missed",SentinelPaymentCaptureStale:"Paid charge unproven"}
+const SVC={"api-gateway":"Gateway","ocpp-gateway":"Charger gateway",ocpp:"OCPP",auth:"Sign-in"}
+const words=n=>{const t=n.replace(/([a-z0-9])([A-Z])/g,"$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g,"$1 $2").toLowerCase();return t[0].toUpperCase()+t.slice(1)}
+const service=n=>SVC[n]||(t=>t[0].toUpperCase()+t.slice(1))(n.replace(/-/g," "))
+const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))
+const last=a=>a&&a.length?a[a.length-1][1]:null
+const unit=(v,u)=>v==null?"–":`${v}<span class="unit">${u}</span>`
+const secs=v=>v==null?"–":v<.0995?unit(Math.max(1,Math.round(v*1000)),"ms"):unit(v<9.95?v.toFixed(1):Math.round(v),"s")
+const ago=s=>s<90?"1 min":s<5400?Math.round(s/60)+" min":s<172800?Math.round(s/3600)+" h":Math.round(s/86400)+" d"
+const hm=t=>new Date(t*1000).toTimeString().slice(0,5)
+const set=(i,h)=>{const e=$(i);if(e.dataset.h!==h){e.dataset.h=h;e.innerHTML=h}}
+
+const ROWS="..B........B....|..BB......BB....|..EE......EE....|..EE......EE.CCB|...EE....EE..HCB|...EEEEEEEE...HB|..EHEEEEEEEE..HB|.EEEEEEEEEED.HB.|.EEEEEEEEEED..HB|.EEEEEEEEEED..HB|.EEEEEEEEEED.HB.|..EEEEEEEEDDHB..|...EEEEEEDDCB...|....EE..EE......|...NNN..NNN.....".split("|")
+const INK={E:"#6EE7B7",D:"#2FB48B",H:"#D1FAE5",C:"#67E8F9",B:"#1FA6C4",N:"#0D1A1C",S:"#ECFDF5",M:"#9BB1AC"}
+function mascot(bad,px){
+  const g=[[..."."+" ".repeat(15)].map(()=>"."),...ROWS.map(r=>[...r])]
+  for(const ex of [3,8])for(const i of [0,1])for(const j of [0,1])g[9+j][ex+i]=bad&&i!==j?"E":"N"
+  g[12][6]=g[12][7]="N"
+  if(bad){g[13][5]=g[13][8]="N";g.forEach(r=>r.forEach((c,i)=>{if(c==="C"||i>=12&&"HB".includes(c))r[i]="M"}))}
+  else{g[11][5]=g[11][8]="N";g[1][14]="S"}
+  let o="";g.forEach((r,y)=>r.forEach((c,x)=>{if(INK[c])o+=`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${INK[c]}"/>`}))
+  return `<svg width="${px}" height="${px}" viewBox="0 0 16 16" shape-rendering="crispEdges" style="display:block">${o}</svg>`}
+
+// Time is the x axis, so a gap in the data is a gap in the line.
+function line(id,pts,h,lo,hi,now,span){
+  let o="";const t0=(now-span)*1000
+  if(pts&&pts.length>1){
+    hi=hi??Math.max(...pts.map(p=>p[1]))*1.15;if(hi<=lo)hi=lo+1
+    const X=t=>((t-t0)/span/1000*W).toFixed(1),Y=v=>(h-3-(Math.min(Math.max(v,lo),hi)-lo)/(hi-lo)*(h-6)).toFixed(1)
+    const step=Math.min(...pts.slice(1).map((p,i)=>p[0]-pts[i][0]))*3.5,runs=[[]]
+    pts.forEach((p,i)=>{if(i&&p[0]-pts[i-1][0]>step)runs.push([]);runs.at(-1).push(p)})
+    for(const r of runs){const s=r.map(p=>X(p[0])+","+Y(p[1])).join(" ")
+      o+=`<polygon points="${X(r[0][0])},${h} ${s} ${X(r.at(-1)[0])},${h}" fill="#6ee7b7" opacity=".16"/><polyline points="${s}" fill="none" stroke="#6ee7b7" stroke-width="3" stroke-linejoin="round"/>`}}
+  set(id,o)}
+function bars(id,pts,h,now,span){
+  const n=36,b=Array(n).fill(0);(pts||[]).forEach(p=>{const i=Math.floor((p[0]/1000-now+span)/span*n);if(i>=0&&i<n)b[i]=Math.max(b[i],p[1])})
+  const m=Math.max(4,...b),w=W/n;set(id,b.map((v,i)=>`<rect x="${(i*w+1).toFixed(1)}" y="${h-Math.max(2,v/m*(h-4))}" width="${(w-2).toFixed(1)}" height="${Math.max(2,v/m*(h-4))}" fill="#6ee7b7" opacity=".75"/>`).join(""))}
+
+const firing={} // when this screen first saw each critical alert
+let page=0
+function draw(s){
+  const now=s.now,fresh=(n,age=90)=>s.fetched[n]&&now-s.fetched[n]<age?s.panels[n]:null
+  const off=!s.live_ok||now-s.live_ok>90,down=s.knight===false
+  const A=fresh("alerts"),crit=[],other=[]
+  if(A)for(const k in A){const[v,n]=k.split("|");(v==="page"?crit:other).push(n)}
+  for(const n in firing)if(A&&!crit.includes(n))delete firing[n]
+  crit.forEach(n=>firing[n]=firing[n]||now)
+  const R=fresh("rollouts"),going=R?Object.keys(R).filter(k=>k.startsWith("desired|")).map(k=>k.slice(8)):[]
+  const api=fresh("api")||{},cpu=(fresh("cpu")||{}).cpu,mem=(fresh("memory")||{}).memory,B=fresh("builds")
+  const P=fresh("people",5400),U=fresh("uptime",5400),L=fresh("line")||{},one=k=>last(L[k])
+  const cs=document.querySelector("#s").classList,alarm=crit.length>0,blue=!alarm&&!off&&!down&&going.length>0
+  cs.toggle("alarm",alarm);cs.toggle("blue",blue)
+
+  let title,colour="var(--em)",step=""
+  if(off){title="Can’t reach Flowion";colour="var(--amb)"}
+  else if(down){title="Knight is down";colour="var(--amb)";step="since "+hm(s.knight_since)}
+  else if(blue){title=going.length>1?`${going.length} services are rolling out`:service(going[0])+" is rolling out";colour="#dbeafe"
+    const sum=p=>going.reduce((a,n)=>a+(last(R[p+"|"+n])||0),0),d=sum("desired"),u=Math.min(sum("updated"),d);step=`${u} of ${d}`
+    document.querySelector(".prog div").style.width=100*u/Math.max(1,d)+"%"}
+  else if(!A){title="Alerts unknown";colour="var(--amb)"}
+  else title="Nothing critical"
+  set("title",esc(title));$("title").style.color=colour;set("step",step)
+  const bad=off||down||!A;set("face",mascot(bad,56));set("face2",mascot(true,52))
+
+  set("crit",A?String(crit.length):"–");$("crit").style.color=A?"var(--em)":"var(--dim)";set("other",A?String(other.length):"–")
+  other.sort();const pages=Math.max(1,Math.ceil(other.length/3)),at=page%pages*3
+  set("names",other.slice(at,at+3).map(n=>`<p><i></i>${esc(SHORT[n]||WORDS[n]||words(n))}</p>`).join(""))
+  // An hour with no calls has no speed: say so, and never repeat the last one.
+  const quiet='<span class="unit" style="padding:0;display:block;height:55px;line-height:66px">no calls</span>',known=fresh("api")
+  const recent=a=>a&&a.length&&now-a.at(-1)[0]/1000<300?last(a):null,speed=a=>!known?"–":recent(a)==null?quiet:secs(recent(a))
+  set("gq",speed(api.graphql));set("pb",speed(api.grpc));line("cgq",api.graphql,78,0,null,now,10800)
+  const m=P&&last(P.active);set("mau",unit(m,"this month"));line("cmau",P&&P.active,96,0,null,now,7776000)
+  const pct=a=>{const v=last(a);return v==null?null:Math.round(v)}
+  set("cpu",unit(pct(cpu),"%"));line("ccpu",cpu,96,0,100,now,10800)
+  set("mem",unit(pct(mem),"%"));line("cmem",mem,96,0,100,now,10800)
+  const run=B&&last(B.running),wait=B&&last(B.waiting),noFarm=down||s.farm===false
+  set("bld",noFarm?'–<span class="unit">farm is down</span>':B?unit(run||0,run?"running":"nothing running"):"–");bars("cbld",B&&B.running,96,now,10800)
+  const u=U&&Object.values(U)[0],days=u&&u.slice(-30);set("up",days&&days.length?(Math.floor(1e4*days.reduce((a,p)=>a+p[1],0)/days.length)/100).toFixed(2)+" %":"–")
+
+  const items=[],add=(l,v,w)=>{if(v!=null)items.push([l,v,w])}
+  if(off){add("Last numbers",s.live_ok?hm(s.live_ok):"none yet",1);add("Knight",down?"is down":s.knight?"answers":null,down);add("Trying again","every 15 s")}
+  else{const n=k=>one(k)==null?null:Math.round(one(k))
+    add("Nodes",n("nodes")==null?null:`${n("nodes_ready")??0} of ${n("nodes")}`,n("nodes_ready")<n("nodes"));add("Pods",n("pods"));add("Failed pods",n("pods_failed"),n("pods_failed")>0)
+    add("Restarts, 1 h",n("restarts"),n("restarts")>0);add("Calls",n("calls")==null?null:n("calls")+"/s")
+    const ok=one("calls_ok");add("Calls that worked",ok==null?null:(Math.floor(ok*10)/10)+" %",ok<99)
+    if(!noFarm&&B)add("Builds waiting",Math.round(wait||0));add("Knight",down?"is down":s.knight?"answers":null,down)}
+  const t=items.map(([l,v,w])=>`<span><span class="d" style="padding:0">${l}</span><b class="g" style="${w?"color:var(--amb)":""}">${esc(v)}</b></span>`).join(""),half=`<div style="display:flex;min-width:1024px">${t}</div>`
+  set("run",half+half)
+
+  if(alarm){set("what",esc(WORDS[crit[0]]||words(crit[0])));set("rtitle",crit.length>1?crit.length+" critical alerts":"Critical alert")
+    set("more",crit.length>1?"Also: "+crit.slice(1,4).map(n=>esc(WORDS[n]||words(n))).join(", "):esc(crit[0]))
+    set("rfor",ago(now-firing[crit[0]]));set("roth",String(other.length));set("rgq",recent(api.graphql)==null?"–":secs(recent(api.graphql)));set("rcpu",unit(pct(cpu),"%"))}
+}
+let lost=0
+async function tick(){try{draw(await (await fetch("/state",{cache:"no-store"})).json());lost=0}catch(e){console.error(e);if(++lost>3){draw({now:Date.now()/1000,panels:{},fetched:{},live_ok:0,knight:null});set("title","The display’s own program stopped")}}}
+const fit=()=>{const k=Math.min(innerWidth/1024,innerHeight/600);$("s").style.transform=`scale(${k}) translate(-50%,-50%)`}
+const clock=()=>document.querySelectorAll(".clock").forEach(e=>e.textContent=new Date().toTimeString().slice(0,5))
+addEventListener("resize",fit);fit();clock();setInterval(clock,1000);setInterval(()=>page++,5000);tick();setInterval(tick,3000)
+</script>
+</html>
