@@ -201,6 +201,11 @@ cpu_max_freq_mhz: 4900
 cpu_power_limit_watts: 125
 cpu_power_burst_watts: 200
 
+# The ROG MAXIMUS XII HERO (WI-FI)'s Nuvoton chip. The driver knows this board
+# by name and reaches the chip through ASUS's own interface, so it needs no
+# acpi_enforce_resources=lax.
+board_sensor_modules: [nct6775]
+
 # knight's own GitHub App, flowion-knight (roles/agent_access). Here, not in the
 # role's defaults, because roles/agents reads them too: once the client id is
 # set, the agents stop logging in with the owner's token. Its private key goes

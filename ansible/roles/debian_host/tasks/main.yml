@@ -271,6 +271,21 @@
     daemon_reload: "{{ cpu_power_limit_unit is changed }}"
   when: cpu_power_limit_watts | int > 0
 
+- name: Load the drivers that read the board's sensors and fans, at every boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/board-sensors.conf
+    mode: "0644"
+    content: "{{ board_sensor_modules | join('\n') }}\n"
+  when: board_sensor_modules | length > 0
+
+- name: Load them now
+  ansible.builtin.shell: |
+    [ -d /sys/module/{{ item }} ] && exit 0
+    modprobe {{ item }} && echo loaded
+  register: board_sensor_modprobe
+  changed_when: "'loaded' in board_sensor_modprobe.stdout"
+  loop: "{{ board_sensor_modules }}"
+
 - name: Check disk health
   ansible.builtin.shell: |
     set -o pipefail

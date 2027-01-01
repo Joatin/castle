@@ -2,7 +2,8 @@
 # Managed by Ansible (castle, roles/upkeep).
 """Sends the host's temperatures and power to the local collector, every 30 s.
 
-rack.temperature{part,sensor}   Cel  part is cpu, ssd or gpu
+rack.temperature{part,sensor}   Cel  part is cpu, ssd, gpu or board
+rack.fan.speed{sensor}          rpm  each header where a fan has turned since start
 rack.power{part}                W    cpu (averaged between two sends) and gpu
 rack.power.limit{part="cpu"}    W    the sustained limit; 4096 means none
 rack.cpu.throttled              s    total since boot that heat slowed the CPU
@@ -35,15 +36,32 @@ def read(path):
 def temperatures():
     points = []
     for chip in sorted(glob.glob(SYS + "/class/hwmon/hwmon*")):
-        part = PARTS.get(read(chip + "/name"))
+        name = read(chip + "/name")
+        part = "board" if name.startswith("nct") else PARTS.get(name)
         if not part:
             continue
         for path in sorted(glob.glob(chip + "/temp*_input")):
             label = path[:-len("_input")] + "_label"
             sensor = read(label) if os.path.exists(label) else os.path.basename(path)[:-len("_input")]
-            points.append(({"part": part, "sensor": sensor}, int(read(path)) / 1000))
+            # The board's chip also lists inputs with nothing connected.
+            if part != "board" or sensor == "SYSTIN":
+                points.append(({"part": part, "sensor": sensor}, int(read(path)) / 1000))
     if not points:
         raise RuntimeError("no sensor found")
+    return points
+
+
+def fans(turned):
+    """An empty header reads 0, like a fan that stopped: `turned` tells them apart."""
+    points = []
+    for chip in sorted(glob.glob(SYS + "/class/hwmon/hwmon*")):
+        if read(chip + "/name").startswith("nct"):
+            for path in sorted(glob.glob(chip + "/fan*_input")):
+                sensor, speed = os.path.basename(path)[:-len("_input")], int(read(path))
+                if speed:
+                    turned.add(sensor)
+                if sensor in turned:
+                    points.append(({"sensor": sensor}, speed))
     return points
 
 
@@ -86,7 +104,7 @@ def send(metrics):
 
 
 def main():
-    has_gpu, before, told = shutil.which("nvidia-smi"), None, {}
+    has_gpu, before, told, turned = shutil.which("nvidia-smi"), None, {}, set()
 
     def attempt(what, work):
         try:
@@ -113,6 +131,9 @@ def main():
         before = after
         limit = attempt("power limit", lambda: int(read(RAPL + "constraint_0_power_limit_uw")) / 1e6)
         throttled = attempt("throttling", lambda: int(read(THROTTLED)) / 1000)
+        speeds = attempt("fans", lambda: fans(turned))
+        if speeds:
+            metrics.append(metric("rack.fan.speed", "rpm", speeds))
         if heat:
             metrics.append(metric("rack.temperature", "Cel", heat))
         if power:

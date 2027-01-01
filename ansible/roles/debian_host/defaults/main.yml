@@ -5,3 +5,7 @@ cpu_max_freq_mhz: 0
 # in short bursts. 0 leaves the BIOS's own limits alone.
 cpu_power_limit_watts: 0
 cpu_power_burst_watts: 0
+
+# Kernel modules for the board's own sensor chip (fan speeds and controls, board
+# temperature). The kernel does not load these by itself.
+board_sensor_modules: []
