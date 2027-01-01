@@ -9,11 +9,11 @@ all:
           # The user you created during the Debian install.
           ansible_user: joatin
           ansible_become: true
-    # The Raspberry Pi behind the rack's screen (display.yml, roles/rack_display).
+    # Pawn A2, the Raspberry Pi behind the rack's screen (display.yml, roles/rack_display).
     displays:
       hosts:
-        rackdisplay:
-          ansible_host: rackdisplay.localdomain
+        pawn-a2:
+          ansible_host: pawn-a2.localdomain
           ansible_user: joatin
           ansible_become: true
     # Build Macs for knight's agents (mac.yml, roles/mac_builder). The MacBook

@@ -1,4 +1,4 @@
-# The rack's screen: a Raspberry Pi 4 that shows production's health and whether
+# The rack's screen: Pawn A2, a Raspberry Pi 4 that shows production's health and whether
 # knight is up. It asks each of them itself, so it keeps working when either is down.
 
 # The two links it reads production through (Flowion ADR-0518): the last part of

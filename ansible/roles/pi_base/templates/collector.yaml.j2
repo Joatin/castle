@@ -37,7 +37,7 @@ receivers:
 processors:
   resource:
     attributes:
-      - { key: service.name, value: {{ pi_base_telemetry_name }}, action: upsert }
+      - { key: service.name, value: {{ inventory_hostname }}, action: upsert }
       - { key: service.instance.id, value: {{ inventory_hostname }}, action: upsert }
       - { key: host.name, value: {{ inventory_hostname }}, action: upsert }
   # As on knight: the message as the body, the unit and priority beside it.

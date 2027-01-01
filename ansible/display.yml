@@ -1,6 +1,6 @@
 # The rack's screen, apart from site.yml so that it runs alone and never touches
 # knight: ansible-playbook display.yml -K
-- name: The rack display on the Raspberry Pi
+- name: The rack display on Pawn A2, the Raspberry Pi
   hosts: displays
   vars_files:
     # The collector's version, door and password file, in one place for the whole rack.

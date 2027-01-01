@@ -368,13 +368,13 @@ runs an OpenTelemetry collector on knight as root and pushes to
 
 ## The rack display
 
-A 7" screen run by a Raspberry Pi 4 (`roles/rack_display`, `display.yml`). It asks
+A 7" screen run by **Pawn A2**, a Raspberry Pi 4 (`roles/rack_display`, `display.yml`). It asks
 production and knight itself, so it keeps showing one when the other is down.
 
 1. With Raspberry Pi Imager, write **Raspberry Pi OS Lite (64-bit)**, the Debian 13
-   version, to a card of 16 GB or more. In its settings: hostname `rackdisplay`, user
+   version, to a card of 16 GB or more. In its settings: hostname `pawn-a2`, user
    `joatin` with a password, SSH with your public key, and Wi-Fi if it gets no cable.
-2. Put the Pi on the **Rack** network in UniFi: from any other it cannot reach knight.
+2. Put Pawn A2 on the **Rack** network in UniFi: from any other it cannot reach knight.
 3. Put the two dashboard links in `~/.config/castle/rack-display/links` (see
    `roles/rack_display/defaults/main.yml`). They are secrets, never committed.
 4. Run it: `cd ansible && ansible-playbook display.yml -K`
@@ -382,14 +382,14 @@ production and knight itself, so it keeps showing one when the other is down.
 What the screen says, most important first: a critical alert (red), *Can't reach
 Flowion* (no answer for 90 seconds; Grafana restarts take about a minute), *Knight is
 down*, a running deploy (blue), *Nothing critical*. A number that is missing or too old
-is a dash. Logs: `journalctl -u rack-display -u rack-screen` on the Pi. To take the
+is a dash. Logs: `journalctl -u rack-display -u rack-screen` on Pawn A2. To take the
 links back, turn off sharing on the two dashboards in Grafana.
 
-The Pi looks after itself (`roles/pi_base`). It restarts when frozen for 15 seconds,
+Pawn A2 looks after itself (`roles/pi_base`). It restarts when frozen for 15 seconds,
 updates at 04:00, starts the browser afresh after that, and restarts at 05:00 if an
 update needs it. Its logs live in memory to spare the card, and go to Grafana with its
-health through knight's telemetry door, with the same password: `job="rack-display"`,
-and `{service_name="rack-display"}` in Loki. Flowion's `RackDisplaySilent` says when it
+health through knight's telemetry door, with the same password: `job="rack-pawn-a2"`,
+and `{service_name="rack-pawn-a2"}` in Loki. Flowion's `RackPawnA2Silent` says when it
 has gone quiet.
 
 ## Security
