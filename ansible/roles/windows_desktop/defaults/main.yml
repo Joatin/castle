@@ -5,6 +5,9 @@
 # from the Microsoft Store: {id: 9NBLGGH..., source: msstore}.
 # One taken off this list stays installed.
 windows_desktop_apps: []
+# Programs winget lacks or has too old, from their maker:
+# {name, match (its name in Windows' list of programs), url, sha256, signer, arguments (/S)}.
+windows_desktop_downloads: []
 # Registry values: {path, name, data, type (dword)}.
 windows_desktop_registry: []
 # Minutes until the screen goes dark; the PC itself never sleeps.

@@ -9,12 +9,19 @@ windows_desktop_apps:
   - Anthropic.Claude
   - Logitech.GHUB
   - { id: 9PKTQ5699M62, source: msstore }  # iCloud, which Apple ships through the Store
-  # By hand: L-Connect 3 (Lian Li's lights, fans and LCD screens), from
-  # https://lian-li.com/l-connect3/. winget stops at 1.6.30; Lian Li is at 2.2.1 (2027-01-02).
   # Feed the Beast, for Minecraft. It brings a Java of its own for each pack; Java 21
   # (Minecraft 1.20.5 to 1.21) is for packs and tools that look for one on the PC.
   - FTB.App
   - EclipseAdoptium.Temurin.21.JRE
+
+windows_desktop_downloads:
+  # Lian Li's lights, fans and LCD screens. winget stops at 1.6.30. Version 2.2.1, 1.7 GB,
+  # linked from https://lian-li.com/l-connect3/ and the same on both of its servers (2027-01-02).
+  - name: L-Connect 3
+    match: 'L-Connect*'
+    url: https://lianli-update-2025.lianli-cn.com/L3_CX/20261210-L-Connect%203-x64-v2.2.1-864eae7d.exe
+    sha256: ae5fc88da51f64cd65c9ae77e760d2cd93fa24850cea224066aba2a8cf520984
+    signer: LIAN LI INDUSTRIAL CO., LTD.
 
 windows_desktop_registry:
   # Show file extensions

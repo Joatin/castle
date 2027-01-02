@@ -74,6 +74,28 @@
       TimeoutMinutes: 60
   when: windows_desktop_apps | length > 0
 
+- name: Copy the installer for programs winget does not have
+  ansible.windows.win_copy:
+    src: install-download.ps1
+    dest: '{{ windows_desktop_dir }}\install-download.ps1'
+
+- name: Install those that are missing, from their maker
+  ansible.windows.win_powershell:
+    path: run-in-session.ps1
+    parameters:
+      Script: '{{ windows_desktop_dir }}\install-download.ps1'
+      Arguments:
+        Name: "{{ item.name }}"
+        Match: "{{ item.match }}"
+        Url: "{{ item.url }}"
+        Sha256: "{{ item.sha256 }}"
+        Signer: "{{ item.signer }}"
+        Arguments: "{{ item.arguments | default('/S') }}"
+      TimeoutMinutes: 60
+  loop: "{{ windows_desktop_downloads }}"
+  loop_control:
+    label: "{{ item.name }}"
+
 - name: Say when the new name needs a restart
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }} gets its new name at its next restart. Nothing here restarts it for you."
