@@ -1,0 +1,79 @@
+# Git as on the Mac that runs this, with a key of the PC's own: it is made there,
+# never leaves it, and can be taken back on GitHub without touching the Mac's.
+- name: Read who commits, from this Mac's own Git
+  ansible.builtin.set_fact:
+    windows_desktop_git_name: "{{ lookup('ansible.builtin.pipe', 'git config --global user.name') }}"
+    windows_desktop_git_email: "{{ lookup('ansible.builtin.pipe', 'git config --global user.email') }}"
+
+- name: Make the PC's SSH key, and set up Git to use and sign with it
+  ansible.windows.win_powershell:
+    error_action: stop
+    parameters:
+      Name: "{{ windows_desktop_git_name }}"
+      Email: "{{ windows_desktop_git_email }}"
+      Comment: "{{ inventory_hostname }}"
+      HostKey: "github.com {{ windows_desktop_github_host_key }}"
+    script: |
+      param($Name, $Email, $Comment, $HostKey)
+      $Ansible.Changed = $false
+      $dir = Join-Path $env:USERPROFILE '.ssh'
+      $key = Join-Path $dir 'id_ed25519'
+      if (-not (Test-Path $dir)) { $null = New-Item -ItemType Directory $dir }
+      if (-not (Test-Path $key)) {
+          # '""' is how Windows PowerShell hands over an empty word: no passphrase.
+          $null = & "$env:SystemRoot\System32\OpenSSH\ssh-keygen.exe" -q -t ed25519 -C $Comment -f $key -N '""'
+          if ($LASTEXITCODE -or -not (Test-Path "$key.pub")) { throw 'ssh-keygen failed' }
+          $Ansible.Changed = $true
+      }
+      $known = Join-Path $dir 'known_hosts'
+      if (-not (Test-Path $known) -or -not (Select-String -Quiet -SimpleMatch $HostKey $known)) {
+          Add-Content -Encoding ascii $known $HostKey
+          $Ansible.Changed = $true
+      }
+      $git = Join-Path $env:ProgramFiles 'Git\cmd\git.exe'
+      if (-not (Test-Path $git)) { throw "no Git at ${git}: keep Git.Git in windows_desktop_apps" }
+      $slash = $key.Replace('\', '/')
+      $want = [ordered]@{
+          'user.name' = $Name; 'user.email' = $Email
+          'core.sshCommand' = 'C:/Windows/System32/OpenSSH/ssh.exe'
+          'core.autocrlf' = 'input'; 'core.longpaths' = 'true'; 'init.defaultBranch' = 'main'
+          'gpg.format' = 'ssh'; 'user.signingkey' = "$slash.pub"; 'commit.gpgsign' = 'true'
+      }
+      foreach ($k in $want.Keys) {
+          if ("$(& $git config --global --get $k)" -ne $want[$k]) {
+              & $git config --global $k $want[$k]
+              if ($LASTEXITCODE) { throw "git config $k failed" }
+              $Ansible.Changed = $true
+          }
+      }
+      (Get-Content -Raw "$key.pub").Trim()
+  register: windows_desktop_git
+
+- name: Ask GitHub which keys it knows (both lists are public)
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_shell_type: sh
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  ansible.builtin.uri:
+    url: "{{ item }}"
+    return_content: true
+  loop:
+    - "https://github.com/{{ windows_desktop_github_user }}.keys"
+    - "https://api.github.com/users/{{ windows_desktop_github_user }}/ssh_signing_keys"
+  register: windows_desktop_github_keys
+  failed_when: false
+
+- name: Say when GitHub does not know the PC's key yet
+  ansible.builtin.debug:
+    msg:
+      - "GitHub does not have {{ inventory_hostname }}'s key for: {{ windows_desktop_key_missing | join(' and ') }}."
+      - "Add it at https://github.com/settings/ssh/new, once per kind (Key type: Authentication Key, then Signing Key):"
+      - "{{ windows_desktop_git.output[0] }}"
+  vars:
+    windows_desktop_key_data: "{{ windows_desktop_git.output[0].split()[1] }}"
+    windows_desktop_key_missing: >-
+      {{ ([] if windows_desktop_key_data in (windows_desktop_github_keys.results[0].content | default('', true)) else ['signing in'])
+         + ([] if windows_desktop_key_data in (windows_desktop_github_keys.results[1].content | default('', true) | string) else ['signing commits']) }}
+  when: not ansible_check_mode and windows_desktop_key_missing | length > 0

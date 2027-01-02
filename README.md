@@ -424,6 +424,16 @@ It never restarts Gambit: the first time it stops and asks for a restart, then r
 winget and WSL belong to a logged-in user, so those steps run in that session
 (`run-in-session.ps1`); the rest goes over SSH.
 
+**Git:** Gambit makes an SSH key of its own, used to reach GitHub and to sign commits. The run
+prints it until GitHub has it. It has no passphrase, so whoever owns Gambit has it: remove it
+at https://github.com/settings/keys to shut Gambit out.
+
+**The Mac's shortcuts** (`mac-keys.ahk`): the Windows key is Cmd, left Alt is Option, Ctrl
+stays Ctrl. Off in Minecraft and full-screen games, and in programs run as administrator.
+Win+L still locks. Cmd+Space searches, so switch input language with Alt+Shift;
+Ctrl+Option+arrow moves a window to the side. Some games' anti-cheat objects to
+AutoHotkey: end the task `castle\mac-keys` in Task Scheduler before playing one.
+
 **When it builds:** after 15 minutes without keyboard, mouse or gamepad, or as soon as the
 screen is locked (Win+L), if no game or film fills the screen, no Minecraft is running, and the graphics card and
 processor are nearly idle. The first touch ends it, and knight runs the unfinished actions

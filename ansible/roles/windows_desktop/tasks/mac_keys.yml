@@ -1,0 +1,47 @@
+- name: Copy the Mac shortcuts
+  ansible.windows.win_copy:
+    src: mac-keys.ahk
+    dest: '{{ windows_desktop_dir }}\mac-keys.ahk'
+  register: windows_desktop_mac_keys_script
+
+- name: Run them from logon, without admin rights
+  ansible.windows.win_scheduled_task:
+    path: \castle
+    name: mac-keys
+    description: The Mac's keyboard shortcuts (castle).
+    actions:
+      - path: '%ProgramFiles%\AutoHotkey\v2\AutoHotkey64.exe'
+        arguments: '"{{ windows_desktop_dir }}\mac-keys.ahk"'
+    triggers:
+      - type: logon
+        user_id: "{{ ansible_user }}"
+    username: "{{ ansible_user }}"
+    logon_type: interactive_token
+    run_level: limited
+    enabled: true
+    execution_time_limit: PT0S
+    # Or a key pressed while builds or a game load the PC would wait for its turn.
+    priority: 4
+    multiple_instances: 2
+    restart_count: 10
+    restart_interval: PT1M
+    disallow_start_if_on_batteries: false
+    stop_if_going_on_batteries: false
+  register: windows_desktop_mac_keys_task
+
+- name: Start them, afresh when they changed
+  ansible.windows.win_powershell:
+    error_action: stop
+    parameters:
+      Afresh: "{{ windows_desktop_mac_keys_script is changed or windows_desktop_mac_keys_task is changed }}"
+    script: |
+      param([bool]$Afresh)
+      $task = @{ TaskPath = '\castle\'; TaskName = 'mac-keys' }
+      $running = (Get-ScheduledTask @task).State -eq 'Running'
+      $Ansible.Changed = $Afresh -or -not $running
+      if ($Afresh -and $running) { Stop-ScheduledTask @task; Start-Sleep -Seconds 1 }
+      if ($Ansible.Changed) {
+          Start-ScheduledTask @task
+          Start-Sleep -Seconds 3
+          if ((Get-ScheduledTask @task).State -ne 'Running') { throw 'the Mac shortcuts did not stay up: is AutoHotkey installed, and somebody logged in?' }
+      }

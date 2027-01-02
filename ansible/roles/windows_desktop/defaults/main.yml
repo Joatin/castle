@@ -2,12 +2,19 @@
 # sets what is listed: whatever else the owner does to the PC stays.
 
 # Apps by winget id (`winget search <name>`), installed when missing. An app
-# from the Microsoft Store: {id: 9NBLGGH..., source: msstore}.
+# from the Microsoft Store: {id: 9NBLGGH..., source: msstore}. For everybody on the
+# PC, in Program Files: {id: ..., scope: machine}.
 # One taken off this list stays installed.
 windows_desktop_apps: []
 # Programs winget lacks or has too old, from their maker:
 # {name, match (its name in Windows' list of programs), url, sha256, signer, arguments (/S)}.
 windows_desktop_downloads: []
+# The Mac's shortcuts (files/mac-keys.ahk). Needs AutoHotkey.AutoHotkey, scope machine.
+windows_desktop_mac_keys: false
+# Git and an SSH key for this GitHub account; empty leaves both alone.
+windows_desktop_github_user: ""
+# GitHub's own host key, from https://api.github.com/meta (2027-01-02).
+windows_desktop_github_host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
 # Registry values: {path, name, data, type (dword)}.
 windows_desktop_registry: []
 # Minutes until the screen goes dark; the PC itself never sleeps.

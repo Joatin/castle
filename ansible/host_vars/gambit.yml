@@ -8,11 +8,16 @@ windows_desktop_apps:
   - Microsoft.VisualStudioCode
   - Anthropic.Claude
   - Logitech.GHUB
+  - { id: AutoHotkey.AutoHotkey, scope: machine }  # the Mac shortcuts, below
   - { id: 9PKTQ5699M62, source: msstore }  # iCloud, which Apple ships through the Store
   # Feed the Beast, for Minecraft. It brings a Java of its own for each pack; Java 21
   # (Minecraft 1.20.5 to 1.21) is for packs and tools that look for one on the PC.
   - FTB.App
   - EclipseAdoptium.Temurin.21.JRE
+
+# The Windows key is Cmd and left Alt is Option, as the same keyboard is on the Mac.
+windows_desktop_mac_keys: true
+windows_desktop_github_user: Joatin
 
 windows_desktop_downloads:
   # Lian Li's lights, fans and LCD screens. winget stops at 1.6.30. Version 2.2.1, 1.7 GB,

@@ -9,7 +9,8 @@ foreach ($app in $apps) {
     $source = if ($app.source) { $app.source } else { 'winget' }
     & winget.exe list --exact --id $app.id --source $source --accept-source-agreements --disable-interactivity | Out-Null
     if ($LASTEXITCODE -eq 0) { continue }
-    & winget.exe install --exact --id $app.id --source $source --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
+    $scope = if ($app.scope) { '--scope', $app.scope } else { @() }
+    & winget.exe install --exact --id $app.id --source $source @scope --silent --accept-source-agreements --accept-package-agreements --disable-interactivity | Out-Host
     if ($LASTEXITCODE -eq 0) { $added += $app.id } else { $failed += "$($app.id) ($LASTEXITCODE)" }
 }
 if ($failed) { throw "not installed: $($failed -join ', ')" }

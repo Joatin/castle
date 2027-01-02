@@ -96,6 +96,14 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: The Mac's keyboard shortcuts
+  ansible.builtin.include_tasks: mac_keys.yml
+  when: windows_desktop_mac_keys
+
+- name: Git, and an SSH key for GitHub
+  ansible.builtin.include_tasks: git.yml
+  when: windows_desktop_github_user | length > 0
+
 - name: Say when the new name needs a restart
   ansible.builtin.debug:
     msg: "{{ inventory_hostname }} gets its new name at its next restart. Nothing here restarts it for you."
