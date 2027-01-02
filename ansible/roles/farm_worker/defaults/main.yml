@@ -23,6 +23,10 @@ farm_worker_idle_minutes: 15
 # Busier than this (percent) counts as in use, whoever is at the desk.
 farm_worker_busy_gpu: 20
 farm_worker_busy_cpu: 30
+# And so does any of these programs holding at least this much memory: a Minecraft
+# left running behind other windows loads nothing much, but needs its memory.
+farm_worker_busy_programs: [java, javaw]
+farm_worker_busy_program_gb: 1.5
 
 # Where the farm is and where its image comes from: knight's nativelink container.
 farm_worker_image_host: "root@{{ nativelink_address }}"

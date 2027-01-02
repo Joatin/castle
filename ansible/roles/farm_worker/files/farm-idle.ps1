@@ -5,6 +5,7 @@
 # Starts the worker when all of it is true, twice in a row:
 #   - no keyboard, mouse or gamepad for IdleMinutes, or the screen is locked
 #   - nothing fills the screen (a game, a film, a presentation)
+#   - none of the named programs (Minecraft's Java) holds much memory
 #   - the graphics card and the processor are nearly idle, and no video is decoding
 # Stops it within a second or two of the first key, mouse or gamepad movement.
 # The log, and the only place this says what it did: %LOCALAPPDATA%\castle\farm.log
@@ -24,6 +25,7 @@ function Get-InUseReason($Now, $Limits) {
         if ($Now.IdleSeconds -lt $Limits.IdleSeconds) { return "touched $([int]$Now.IdleSeconds) s ago" }
         if ($Now.FullScreen) { return 'something fills the screen' }
     }
+    if ($Now.Program) { return "$($Now.Program) is running" }
     # No answer from the graphics card is no proof that it is idle.
     if ($null -eq $Now.Gpu) { return 'the graphics card does not answer' }
     if ($Now.Gpu -ge $Limits.BusyGpu) { return "graphics card at $($Now.Gpu) %" }
@@ -94,12 +96,15 @@ function Write-Log([string]$Text) {
 }
 
 function Get-Now {
-    $now = @{ IdleSeconds = [CastleInput]::IdleSeconds(); Gpu = $null; Video = $null; Cpu = 0 }
+    $now = @{ IdleSeconds = [CastleInput]::IdleSeconds(); Gpu = $null; Video = $null; Cpu = 0; Program = '' }
     $state = [CastleInput]::ScreenState()
     $now.Locked = $state -eq 1
     $now.FullScreen = $state -in 2, 3, 4
     # The slow questions only when the quick ones leave it open.
     if ($now.Locked -or ($now.IdleSeconds -ge $limits.IdleSeconds -and -not $now.FullScreen)) {
+        $big = Get-Process -Name $cfg.busy_programs -ErrorAction SilentlyContinue |
+            Where-Object { $_.WorkingSet64 -ge $cfg.busy_program_gb * 1GB } | Select-Object -First 1
+        if ($big) { $now.Program = $big.ProcessName }
         try {
             $line = & "$env:SystemRoot\System32\nvidia-smi.exe" --query-gpu=utilization.gpu,utilization.decoder --format=csv,noheader,nounits | Select-Object -First 1
             $gpu = ConvertFrom-NvidiaSmi $line

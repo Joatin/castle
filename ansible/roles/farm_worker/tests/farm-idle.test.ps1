@@ -4,7 +4,7 @@
 $limits = @{ IdleSeconds = 900; BusyGpu = 20; BusyCpu = 30 }
 $script:bad = 0
 function Check($Name, $Change, $Want) {
-    $now = @{ IdleSeconds = 1000; Locked = $false; FullScreen = $false; Gpu = 3; Video = 0; Cpu = 5 }
+    $now = @{ IdleSeconds = 1000; Locked = $false; FullScreen = $false; Gpu = 3; Video = 0; Cpu = 5; Program = '' }
     foreach ($k in $Change.Keys) { $now[$k] = $Change[$k] }
     $got = Get-InUseReason $now $limits
     if ($got -like $Want) { "ok   $Name" } else { "FAIL ${Name}: '$got', wanted '$Want'"; $script:bad++ }
@@ -16,6 +16,8 @@ Check 'a game left on screen' @{ FullScreen = $true } '*fills the screen'
 Check 'a game in a window' @{ Gpu = 60 } 'graphics card*'
 Check 'a film in a window' @{ Video = 4 } 'a video*'
 Check 'a render left running' @{ Cpu = 95 } 'processor*'
+Check 'Minecraft left behind other windows' @{ Program = 'javaw' } 'javaw is running'
+Check 'locked with Minecraft running' @{ Locked = $true; IdleSeconds = 60; Program = 'javaw' } 'javaw*'
 Check 'no answer from the graphics card' @{ Gpu = $null; Video = $null } '*does not answer'
 Check 'locked a minute ago' @{ Locked = $true; IdleSeconds = 60 } ''
 Check 'locked this second' @{ Locked = $true; IdleSeconds = 1 } 'just locked'

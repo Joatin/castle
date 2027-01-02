@@ -7,11 +7,11 @@ windows_desktop_apps:
   - Git.Git
   - Microsoft.VisualStudioCode
   - Anthropic.Claude
-  # - Valve.Steam
-  # - Discord.Discord
-  # - Logitech.GHUB
-  # - JetBrains.Toolbox
-  # - Adobe.CreativeCloud
+  - Logitech.GHUB
+  # Feed the Beast, for Minecraft. It brings a Java of its own for each pack; Java 21
+  # (Minecraft 1.20.5 to 1.21) is for packs and tools that look for one on the PC.
+  - FTB.App
+  - EclipseAdoptium.Temurin.21.JRE
 
 windows_desktop_registry:
   # Show file extensions

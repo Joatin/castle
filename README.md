@@ -425,7 +425,7 @@ winget and WSL belong to a logged-in user, so those steps run in that session
 (`run-in-session.ps1`); the rest goes over SSH.
 
 **When it builds:** after 15 minutes without keyboard, mouse or gamepad, or as soon as the
-screen is locked (Win+L), if no game or film fills the screen and the graphics card and
+screen is locked (Win+L), if no game or film fills the screen, no Minecraft is running, and the graphics card and
 processor are nearly idle. The first touch ends it, and knight runs the unfinished actions
 again. It starts at logon, so after a restart somebody has to log in. What it did:
 `%LOCALAPPDATA%\castle\farm.log`. To keep it from building, disable the task
