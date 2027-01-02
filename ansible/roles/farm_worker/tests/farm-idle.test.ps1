@@ -1,7 +1,7 @@
 # When the idle switch lends the PC out, and above all when it does not.
 #   docker run --rm -v "$PWD/ansible/roles:/r:ro" mcr.microsoft.com/powershell pwsh /r/farm_worker/tests/farm-idle.test.ps1
 . "$PSScriptRoot/../files/farm-idle.ps1" -LoadOnly
-$limits = @{ IdleSeconds = 900; BusyGpu = 20; BusyCpu = 30 }
+$limits = @{ IdleSeconds = 900; BusyGpu = 20; BusyCpu = 30; BusyVideo = 1 }
 $script:bad = 0
 function Check($Name, $Change, $Want) {
     $now = @{ IdleSeconds = 1000; Locked = $false; FullScreen = $false; Gpu = 3; Video = 0; Cpu = 5; Program = '' }

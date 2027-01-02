@@ -23,6 +23,10 @@ farm_worker_idle_minutes: 15
 # Busier than this (percent) counts as in use, whoever is at the desk.
 farm_worker_busy_gpu: 20
 farm_worker_busy_cpu: 30
+# The card's video decoder, in percent. Anything at all is a film, unless something
+# like a moving picture on a fan's LCD keeps it busy: then the log says "a video is
+# playing" all night, and this goes just above what nvidia-smi shows at rest.
+farm_worker_busy_video: 1
 # And so does any of these programs holding at least this much memory: a Minecraft
 # left running behind other windows loads nothing much, but needs its memory.
 farm_worker_busy_programs: [java, javaw]

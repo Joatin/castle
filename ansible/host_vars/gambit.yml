@@ -8,6 +8,9 @@ windows_desktop_apps:
   - Microsoft.VisualStudioCode
   - Anthropic.Claude
   - Logitech.GHUB
+  - { id: 9PKTQ5699M62, source: msstore }  # iCloud, which Apple ships through the Store
+  # By hand: L-Connect 3 (Lian Li's lights, fans and LCD screens), from
+  # https://lian-li.com/l-connect3/. winget stops at 1.6.30; Lian Li is at 2.2.1 (2027-01-02).
   # Feed the Beast, for Minecraft. It brings a Java of its own for each pack; Java 21
   # (Minecraft 1.20.5 to 1.21) is for packs and tools that look for one on the PC.
   - FTB.App

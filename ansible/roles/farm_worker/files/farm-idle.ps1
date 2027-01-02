@@ -29,7 +29,7 @@ function Get-InUseReason($Now, $Limits) {
     # No answer from the graphics card is no proof that it is idle.
     if ($null -eq $Now.Gpu) { return 'the graphics card does not answer' }
     if ($Now.Gpu -ge $Limits.BusyGpu) { return "graphics card at $($Now.Gpu) %" }
-    if ($Now.Video -gt 0) { return 'a video is playing' }
+    if ($Now.Video -ge $Limits.BusyVideo) { return "a video is playing ($($Now.Video) %)" }
     if ($Now.Cpu -ge $Limits.BusyCpu) { return "processor at $($Now.Cpu) %" }
     return ''
 }
@@ -84,7 +84,7 @@ public static class CastleInput {
 '@
 
 $cfg = Get-Content -Raw $Settings | ConvertFrom-Json
-$limits = @{ IdleSeconds = 60 * $cfg.idle_minutes; BusyGpu = $cfg.busy_gpu; BusyCpu = $cfg.busy_cpu }
+$limits = @{ IdleSeconds = 60 * $cfg.idle_minutes; BusyGpu = $cfg.busy_gpu; BusyCpu = $cfg.busy_cpu; BusyVideo = $cfg.busy_video }
 $logDir = Join-Path $env:LOCALAPPDATA 'castle'
 $null = New-Item -ItemType Directory -Force $logDir
 $log = Join-Path $logDir 'farm.log'
@@ -140,14 +140,19 @@ Write-Log 'watching'
 Stop-Worker   # one left by an earlier run of this script
 $failures = 0
 $free = 0
+$said = ''
 while ($true) {
     try {
         $why = Get-InUseReason (Get-Now) $limits
+        # What holds it back although nobody is here, once per kind.
+        $kind = $why -replace '[\d(].*$', ''
+        if ($why -and $why -notmatch '^(touched|just locked)' -and $kind -ne $said) { Write-Log "nobody here, but $why"; $said = $kind }
         if ($why) { $free = 0; Start-Sleep -Seconds 10; continue }
         $free++
         if ($free -lt 2) { Start-Sleep -Seconds 5; continue }
 
         $free = 0
+        $said = ''
         $began = Get-Date
         $wasLocked = [CastleInput]::ScreenState() -eq 1
         $worker = Start-Worker

@@ -156,6 +156,7 @@
       idle_minutes: "{{ farm_worker_idle_minutes | int }}"
       busy_gpu: "{{ farm_worker_busy_gpu | int }}"
       busy_cpu: "{{ farm_worker_busy_cpu | int }}"
+      busy_video: "{{ farm_worker_busy_video | int }}"
       busy_programs: "{{ farm_worker_busy_programs }}"
       busy_program_gb: "{{ farm_worker_busy_program_gb | float }}"
   register: farm_worker_switch_settings
