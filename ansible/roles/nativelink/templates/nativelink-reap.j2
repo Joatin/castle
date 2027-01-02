@@ -4,6 +4,11 @@
 # run for {{ nativelink_max_action_timeout_s }} s at most, so an older process there belongs to none: a
 # test's Postgres, mostly, whose test was killed. They held 5.4 GB of the farm's
 # 16 on 2026-12-29, when it ran out of memory and stood still for hours.
+#
+# The container's first process is tini, and NativeLink is its child, as old as the
+# container: both are left alone. Until 2027-01-02 only tini was, so this killed
+# the farm itself every 70 minutes. What a killed action leaves behind becomes
+# tini's child too, so NativeLink is told apart by its name as well.
 set -euo pipefail
 max_age="${MAX_AGE:-$(( {{ nativelink_max_action_timeout_s }} + 600 ))}"
 container="${CONTAINER:-nativelink-nativelink-1}"
@@ -12,12 +17,13 @@ main="$(docker inspect -f '{{ '{{' }}.State.Pid{{ '}}' }}' "$container")"
 [ "$main" -gt 1 ] || exit 0
 left=()
 count=0  # not the array's own length: its syntax opens a comment in Ansible's templates
-while read -r pid age name; do
+while read -r pid parent age name; do
   [ "$pid" != "$main" ] && [ "$age" -gt "$max_age" ] || continue
+  [ "$parent" = "$main" ] && [ "$name" = nativelink ] && continue
   left+=("$pid")
   count=$((count + 1))
   echo "left behind for $age s: $name ($pid)"
-done < <(docker top "$container" -eo pid,etimes,comm | tail -n +2)
+done < <(docker top "$container" -eo pid,ppid,etimes,comm | tail -n +2)
 [ "$count" -gt 0 ] || exit 0
 kill -TERM "${left[@]}" 2> /dev/null || true
 sleep "${GRACE:-10}"
