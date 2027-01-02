@@ -1,0 +1,24 @@
+# Gambit, the owner's desk PC: 9950X3D, RTX 5070 Ti, 32 GB, Windows 11.
+# Edit, then run gambit.yml from the Mac.
+
+# `winget search <name>` finds the ids. An app taken off the list stays installed.
+windows_desktop_apps:
+  - Google.Chrome
+  - Git.Git
+  - Microsoft.VisualStudioCode
+  - Anthropic.Claude
+  # - Valve.Steam
+  # - Discord.Discord
+  # - Logitech.GHUB
+  # - JetBrains.Toolbox
+  # - Adobe.CreativeCloud
+
+windows_desktop_registry:
+  # Show file extensions
+  - { path: 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced', name: HideFileExt, data: 0 }
+  # No web results in the Start menu's search
+  - { path: 'HKCU:\Software\Policies\Microsoft\Windows\Explorer', name: DisableSearchBoxSuggestions, data: 1 }
+  # Paths longer than 260 characters
+  - { path: 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem', name: LongPathsEnabled, data: 1 }
+
+# The build farm's share while nobody is here: roles/farm_worker/defaults/main.yml.

@@ -21,6 +21,12 @@
 - name: NativeLink (cache, scheduler and worker) in the nativelink container
   hosts: incus_hosts
   roles:
+    # For workers on other machines (gambit.yml); made on the controller.
+    - role: farm_certificates
+      vars:
+        farm_certificates:
+          - { name: nativelink, address: "{{ nativelink_address }}" }
+      when: nativelink_remote_workers | length > 0
     - nativelink
 
 - name: Coding agents in the agents container

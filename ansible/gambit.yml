@@ -1,0 +1,26 @@
+# The owner's Windows PC: its apps and settings, and its part-time place in
+# knight's build farm. Run from the Mac, with the owner logged in on the PC:
+#   ansible-playbook gambit.yml                  # everything
+#   ansible-playbook gambit.yml --tags desktop   # only apps and settings
+#   ansible-playbook gambit.yml --tags farm      # only the build worker
+- name: A Windows desktop kept as code
+  hosts: desktops
+  tags: desktop
+  gather_facts: false
+  roles:
+    - windows_desktop
+
+- name: A build worker in WSL, while nobody uses the PC
+  hosts: desktops
+  tags: farm
+  gather_facts: false
+  vars_files:
+    # The farm it joins: version, address and port, in one place.
+    - roles/nativelink/defaults/main.yml
+    - host_vars/knight.yml
+  roles:
+    - role: farm_certificates
+      vars:
+        farm_certificates:
+          - { name: "{{ inventory_hostname }}" }
+    - farm_worker

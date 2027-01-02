@@ -1,0 +1,13 @@
+# A Windows PC somebody uses every day, kept as code. This role only adds and
+# sets what is listed: whatever else the owner does to the PC stays.
+
+# Apps by winget id (`winget search <name>`), installed when missing. An app
+# from the Microsoft Store: {id: 9NBLGGH..., source: msstore}.
+# One taken off this list stays installed.
+windows_desktop_apps: []
+# Registry values: {path, name, data, type (dword)}.
+windows_desktop_registry: []
+# Minutes until the screen goes dark; the PC itself never sleeps.
+windows_desktop_screen_off_minutes: 15
+# Windows' own name for Europe/Stockholm.
+windows_desktop_timezone: W. Europe Standard Time

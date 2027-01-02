@@ -1,0 +1,80 @@
+- name: Set the PC's name from the inventory
+  ansible.windows.win_hostname:
+    name: "{{ inventory_hostname }}"
+  register: windows_desktop_hostname
+
+- name: Set the timezone
+  ansible.windows.win_timezone:
+    timezone: "{{ windows_desktop_timezone }}"
+
+- name: Let only the admin Mac reach SSH
+  ansible.windows.win_powershell:
+    error_action: stop
+    parameters:
+      From: "{{ ssh_allowed_cidrs | reject('match', '100[.]64[.]') | map('regex_replace', '/32$', '') | list }}"
+    script: |
+      param([string[]]$From)
+      $now = @((Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' | Get-NetFirewallAddressFilter).RemoteAddress)
+      $Ansible.Changed = [bool](Compare-Object $now $From)
+      if ($Ansible.Changed) { Set-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -RemoteAddress $From }
+
+- name: Never sleep, only turn off the screen
+  ansible.windows.win_powershell:
+    error_action: stop
+    parameters:
+      Screen: "{{ windows_desktop_screen_off_minutes }}"
+    script: |
+      param([int]$Screen)
+      # Fast startup would make "shut down" a hibernation; off goes with hibernation.
+      powercfg.exe /hibernate off
+      powercfg.exe /change standby-timeout-ac 0
+      powercfg.exe /change monitor-timeout-ac $Screen
+      if ($LASTEXITCODE) { throw 'powercfg refused' }
+      $Ansible.Changed = $false
+
+- name: Set the registry values
+  ansible.windows.win_regedit:
+    path: "{{ item.path }}"
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: "{{ item.type | default('dword') }}"
+  loop: "{{ windows_desktop_registry }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create castle's directory, which only administrators may write to
+  ansible.windows.win_file:
+    path: "{{ windows_desktop_dir }}"
+    state: directory
+
+- name: Copy the app installer
+  ansible.windows.win_copy:
+    src: install-apps.ps1
+    dest: '{{ windows_desktop_dir }}\install-apps.ps1'
+
+- name: Write the list of apps
+  ansible.windows.win_copy:
+    content: "{{ windows_desktop_app_list | to_json }}"
+    dest: '{{ windows_desktop_dir }}\apps.json'
+  vars:
+    windows_desktop_app_list: >-
+      {%- set apps = [] -%}
+      {%- for a in windows_desktop_apps -%}
+      {%- set _ = apps.append(a if a is mapping else {'id': a, 'source': 'winget'}) -%}
+      {%- endfor -%}
+      {{ apps }}
+
+- name: Install the apps that are missing (the first time takes a while)
+  ansible.windows.win_powershell:
+    path: run-in-session.ps1
+    parameters:
+      Script: '{{ windows_desktop_dir }}\install-apps.ps1'
+      Arguments:
+        List: '{{ windows_desktop_dir }}\apps.json'
+      TimeoutMinutes: 60
+  when: windows_desktop_apps | length > 0
+
+- name: Say when the new name needs a restart
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }} gets its new name at its next restart. Nothing here restarts it for you."
+  when: windows_desktop_hostname.reboot_required | default(false)

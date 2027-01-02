@@ -128,7 +128,16 @@
             },
             // An action killed for memory runs again with twice the
             // reservation (up to the whole worker) instead of failing the build.
-            memory_escalation: {},
+            // max_kb: knight's own budget. Without it the retry would grow to the
+            // biggest worker connected, and wait for good once Gambit has left.
+            memory_escalation: {
+              max_kb: {{ nativelink_worker_platform_properties.memory_kb | int }},
+            },
+{% if nativelink_remote_workers %}
+            // To the worker running the fewest actions: one that has just joined
+            // gets work at once instead of waiting for its turn.
+            allocation_strategy: "least_loaded",
+{% endif %}
             // An action too big for the room left lets smaller ones past, and on
             // one busy worker that room never opens: a gateway compile waited
             // 440 s that way (2026-12-25). After hold_after_s of being passed
@@ -229,6 +238,49 @@
         admin: {},
       },
     },
+{% if nativelink_remote_workers %}
+    {
+      // Where workers on other machines register ({{ nativelink_remote_workers | join(", ") }}), and the cache
+      // they read and write, on one port. Only for a client certificate from
+      // the farm's own authority (roles/farm_certificates): a worker answers
+      // build actions, so anything that could register could write what ships.
+      // No admin and no execution here.
+      name: "remote_workers",
+      listener: {
+        http: {
+          socket_address: "0.0.0.0:{{ nativelink_remote_port }}",
+          tls: {
+            cert_file: "/etc/nativelink/tls/server.crt",
+            key_file: "/etc/nativelink/tls/server.key",
+            client_ca_file: "/etc/nativelink/tls/ca.crt",
+          },
+          advanced_http: {
+            // A worker that vanishes without closing its connection (power,
+            // a pulled cable) is noticed here, not after worker_timeout_s.
+            http2_keep_alive_interval: 10,
+            experimental_http2_keep_alive_timeout_s: 20,
+          },
+        },
+      },
+      services: {
+        worker_api: {
+          scheduler: "MAIN_SCHEDULER",
+        },
+        cas: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, cas_store: "CAS_MAIN_STORE" },
+        ],
+        ac: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, ac_store: "AC_MAIN_STORE" },
+        ],
+        capabilities: [
+          { instance_name: {{ nativelink_instance_name | to_json }} },
+        ],
+        bytestream: [
+          { instance_name: {{ nativelink_instance_name | to_json }}, cas_store: "CAS_MAIN_STORE" },
+        ],
+      },
+    },
+{% endif %}
   ],
 
   global: {

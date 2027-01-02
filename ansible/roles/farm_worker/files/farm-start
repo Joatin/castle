@@ -1,0 +1,7 @@
+#!/bin/sh
+# Managed by Ansible (castle, roles/farm_worker). Started by farm-idle.ps1, as nobody.
+# shellcheck disable=SC3045  # dash, which is sh in this image, has both
+ulimit -n 65536 2>/dev/null || ulimit -n "$(ulimit -Hn)"
+# Warnings only: the log is on the owner's own drive.
+export RUST_LOG=warn
+exec /usr/bin/tini -s -- /usr/local/bin/nativelink /etc/nativelink/worker.json5

@@ -1,0 +1,201 @@
+- name: Turn on what WSL needs
+  ansible.windows.win_optional_feature:
+    name: VirtualMachinePlatform
+    state: present
+  register: farm_worker_feature
+
+- name: Stop here until the PC has restarted
+  ansible.builtin.fail:
+    msg: "Restart {{ inventory_hostname }}, log in, and run this again. It is never restarted for you."
+  when: farm_worker_feature.reboot_required | default(false)
+
+- name: List WSL for the app installer
+  ansible.windows.win_copy:
+    content: '[{"id": "Microsoft.WSL", "source": "winget"}]'
+    dest: '{{ windows_desktop_dir }}\wsl.json'
+
+- name: Install WSL itself, without a distribution
+  ansible.windows.win_powershell:
+    path: "{{ role_path }}/../windows_desktop/files/run-in-session.ps1"
+    parameters:
+      Script: '{{ windows_desktop_dir }}\install-apps.ps1'
+      Arguments:
+        List: '{{ windows_desktop_dir }}\wsl.json'
+
+- name: Say what WSL may take of the PC
+  ansible.windows.win_copy:
+    content: |
+      # Managed by Ansible (castle, roles/farm_worker). For every distribution on this PC.
+      [wsl2]
+      memory={{ farm_worker_wsl_memory_gb }}GB
+      processors={{ farm_worker_threads }}
+      swap={{ farm_worker_wsl_swap_gb }}GB
+      # Behind Windows' own address; nothing in it can be reached from outside.
+      networkingMode=nat
+      localhostForwarding=false
+      # Give the memory back this soon after the last distribution ends.
+      vmIdleTimeout=10000
+    dest: '%USERPROFILE%\.wslconfig'
+
+# --- The image, made on the controller ------------------------------------
+- name: Make the worker's image on this machine
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_shell_type: sh
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    farm_worker_overlay: "{{ farm_worker_build_dir | expanduser }}/{{ inventory_hostname }}/overlay"
+  block:
+    - name: Create the directories that go on top of knight's image
+      ansible.builtin.file:
+        path: "{{ farm_worker_overlay }}{{ item.path }}"
+        state: directory
+        mode: "{{ item.mode | default('0755') }}"
+      loop:
+        - { path: "" }
+        - { path: /data }
+        - { path: /etc }
+        - { path: /etc/nativelink }
+        - { path: /etc/nativelink/tls, mode: "0700" }
+        - { path: /usr/local/bin }
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Put the settings there
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ farm_worker_overlay }}{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { src: wsl.conf, dest: /etc/wsl.conf, mode: "0644" }
+        - { src: farm-start, dest: /usr/local/bin/farm-start, mode: "0755" }
+        - { src: "{{ farm_certificates_dir | expanduser }}/ca.crt", dest: /etc/nativelink/tls/ca.crt, mode: "0400" }
+        - { src: "{{ farm_certificates_dir | expanduser }}/{{ inventory_hostname }}.crt", dest: /etc/nativelink/tls/worker.crt, mode: "0400" }
+        - { src: "{{ farm_certificates_dir | expanduser }}/{{ inventory_hostname }}.key", dest: /etc/nativelink/tls/worker.key, mode: "0400" }
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Put the worker's configuration there
+      ansible.builtin.template:
+        src: worker.json5.j2
+        dest: "{{ farm_worker_overlay }}/etc/nativelink/worker.json5"
+        mode: "0644"
+
+    - name: Build it from the image knight's own worker runs in
+      ansible.builtin.command:
+        argv:
+          - "{{ role_path }}/files/build-image"
+          - "{{ farm_worker_image_host }}"
+          - "castle/nativelink:{{ nativelink_version }}"
+          - "{{ farm_worker_overlay }}"
+          - "{{ farm_worker_build_dir | expanduser }}/{{ inventory_hostname }}"
+      register: farm_worker_image
+      changed_when: false
+
+# --- On the PC -------------------------------------------------------------
+- name: Create the worker's directory
+  ansible.windows.win_file:
+    path: "{{ farm_worker_dir }}"
+    state: directory
+
+- name: Find which image the PC has
+  ansible.windows.win_powershell:
+    parameters:
+      Marker: '{{ farm_worker_disk_dir }}\image.txt'
+    script: |
+      param($Marker)
+      $Ansible.Changed = $false
+      if (Test-Path $Marker) { (Get-Content -Raw $Marker).Trim() }
+  register: farm_worker_have
+
+- name: Replace the worker on the PC
+  when: (farm_worker_have.output | first | default('')) != farm_worker_image.stdout
+  block:
+    - name: Copy the image and its installer
+      ansible.windows.win_copy:
+        src: "{{ item.src }}"
+        dest: '{{ farm_worker_dir }}\{{ item.dest }}'
+      loop:
+        - src: "{{ farm_worker_build_dir | expanduser }}/{{ inventory_hostname }}/{{ farm_worker_image.stdout }}.tar.gz"
+          dest: image.tar.gz
+        - { src: install-distro.ps1, dest: install-distro.ps1 }
+      loop_control:
+        label: "{{ item.dest }}"
+
+    - name: Install it in WSL
+      ansible.windows.win_powershell:
+        path: "{{ role_path }}/../windows_desktop/files/run-in-session.ps1"
+        parameters:
+          Script: '{{ farm_worker_dir }}\install-distro.ps1'
+          Arguments:
+            Distro: "{{ farm_worker_distro }}"
+            Image: '{{ farm_worker_dir }}\image.tar.gz'
+            DiskDir: "{{ farm_worker_disk_dir }}"
+            Name: "{{ farm_worker_image.stdout }}"
+  always:
+    # It holds the certificate's key.
+    - name: Remove the copied image
+      ansible.windows.win_file:
+        path: '{{ farm_worker_dir }}\image.tar.gz'
+        state: absent
+
+- name: Install the idle switch
+  ansible.windows.win_copy:
+    src: farm-idle.ps1
+    dest: '{{ farm_worker_dir }}\farm-idle.ps1'
+  register: farm_worker_switch
+
+- name: Write its settings
+  ansible.windows.win_copy:
+    content: "{{ farm_worker_settings | to_json }}"
+    dest: '{{ farm_worker_dir }}\settings.json'
+  vars:
+    farm_worker_settings:
+      distro: "{{ farm_worker_distro }}"
+      idle_minutes: "{{ farm_worker_idle_minutes | int }}"
+      busy_gpu: "{{ farm_worker_busy_gpu | int }}"
+      busy_cpu: "{{ farm_worker_busy_cpu | int }}"
+  register: farm_worker_switch_settings
+
+- name: Run the idle switch from logon, without admin rights
+  ansible.windows.win_scheduled_task:
+    path: \castle
+    name: farm-idle
+    description: Lends this PC to knight's build farm while nobody uses it (castle).
+    actions:
+      # conhost --headless: no window, not even a flash of one at logon.
+      - path: '%SystemRoot%\System32\conhost.exe'
+        arguments: >-
+          --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{{ farm_worker_dir }}\farm-idle.ps1"
+    triggers:
+      - type: logon
+        user_id: "{{ ansible_user }}"
+    username: "{{ ansible_user }}"
+    logon_type: interactive_token
+    run_level: limited
+    enabled: true
+    execution_time_limit: PT0S
+    multiple_instances: 2
+    restart_count: 10
+    restart_interval: PT1M
+    disallow_start_if_on_batteries: false
+    stop_if_going_on_batteries: false
+  register: farm_worker_task
+
+- name: Start the idle switch, afresh when it changed
+  ansible.windows.win_powershell:
+    error_action: stop
+    parameters:
+      Afresh: "{{ farm_worker_switch is changed or farm_worker_switch_settings is changed or farm_worker_task is changed }}"
+    script: |
+      param([bool]$Afresh)
+      $task = @{ TaskPath = '\castle\'; TaskName = 'farm-idle' }
+      $running = (Get-ScheduledTask @task).State -eq 'Running'
+      $Ansible.Changed = $Afresh -or -not $running
+      if ($Afresh -and $running) { Stop-ScheduledTask @task; Start-Sleep -Seconds 2 }
+      if ($Ansible.Changed) {
+          Start-ScheduledTask @task
+          Start-Sleep -Seconds 5
+          if ((Get-ScheduledTask @task).State -ne 'Running') { throw 'the idle switch did not stay up: log in on the PC and run this again' }
+      }

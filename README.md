@@ -109,8 +109,10 @@ bazelisk build --config=rbe //some:target    # `--config=knight` is the same thi
 
 Health: `curl http://192.168.10.196:50051/status`. Logs: `sudo incus exec nativelink -- docker logs -f nativelink-nativelink-1`.
 There is no authentication: everything that can reach port 50051 (the Rack network and the
-admin Mac) may read and write the cache and submit actions. The worker API is on loopback only,
-so nothing on the network can register as a worker.
+admin Mac) may read and write the cache and submit actions. Knight's own worker registers on
+loopback. Workers on other machines (`nativelink_remote_workers`, today Gambit) have a port of
+their own, 50071, which asks for a certificate from the farm's own authority
+(`roles/farm_certificates`, kept in `~/.config/castle/farm` on the Mac).
 
 NativeLink 1.10.2 can lose track of its worker's memory until nothing fits and all of CI waits.
 The config avoids the usual cause (`nativelink_worker_timeout_s`), and `nativelink-unjam.timer` in
@@ -391,6 +393,51 @@ update needs it. Its logs live in memory to spare the card, and go to Grafana wi
 health through knight's telemetry door, with the same password: `job="rack-pawn-a2"`,
 and `{service_name="rack-pawn-a2"}` in Loki. Flowion's `RackPawnA2Silent` says when it
 has gone quiet.
+
+## Gambit, the desk PC
+
+Windows 11, used every day, so the code only adds what it lists and leaves the rest alone.
+`ansible/host_vars/gambit.yml` holds the apps and the Windows settings (`roles/windows_desktop`).
+While nobody uses it, it is a second worker in knight's build farm (`roles/farm_worker`).
+
+**Once, on Gambit:**
+
+1. In the BIOS, turn on virtualisation (SVM).
+2. Copy `ansible/roles/windows_desktop/files/bootstrap.ps1` to it and run it in PowerShell
+   as administrator: `Set-ExecutionPolicy -Scope Process Bypass; .\bootstrap.ps1`. It lets
+   the admin Mac in over SSH, by key, and nobody else. It prints the account name: if it is
+   not `joatin`, change `ansible_user` in `inventory.yml`.
+
+**Once, in UniFi:** a fixed address for Gambit, and one policy: Gambit to `192.168.10.196`,
+TCP 50071. Nothing else from home to the rack.
+
+**Once, for knight:** `ansible-playbook site.yml -K` opens the farm's door for it. It restarts
+NativeLink, so run it when no build is running.
+
+**Then, and after every change,** logged in on Gambit:
+
+```sh
+cd ansible && ansible-playbook gambit.yml      # --tags desktop, --tags farm for one half
+```
+
+It never restarts Gambit: the first time it stops and asks for a restart, then run it again.
+winget and WSL belong to a logged-in user, so those steps run in that session
+(`run-in-session.ps1`); the rest goes over SSH.
+
+**When it builds:** after 15 minutes without keyboard, mouse or gamepad, or as soon as the
+screen is locked (Win+L), if no game or film fills the screen and the graphics card and
+processor are nearly idle. The first touch ends it, and knight runs the unfinished actions
+again. It starts at logon, so after a restart somebody has to log in. What it did:
+`%LOCALAPPDATA%\castle\farm.log`. To keep it from building, disable the task
+`castle\farm-idle` in Task Scheduler (a later run of `gambit.yml` turns it on again).
+
+**What keeps it apart:** its worker is a sealed WSL distribution, `castle-farm`, made from the
+image knight's own worker runs in. It sees no Windows drive and nothing can connect to it. It
+still writes to the cache production ships from, so malware that owns Windows could reach a
+release: accepted on 2027-01-02, to be looked at again before launch. To shut it out at once,
+empty `nativelink_remote_workers` in `host_vars/knight.yml` and run `site.yml`.
+
+After a change: `docker run --rm -v "$PWD/ansible/roles:/r:ro" mcr.microsoft.com/powershell pwsh /r/farm_worker/tests/farm-idle.test.ps1`.
 
 ## Security
 

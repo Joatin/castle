@@ -16,6 +16,15 @@ all:
           ansible_host: pawn-a2.localdomain
           ansible_user: joatin
           ansible_become: true
+    # Windows PCs somebody uses (gambit.yml, roles/windows_desktop and farm_worker).
+    desktops:
+      hosts:
+        gambit:
+          ansible_host: gambit.localdomain
+          # The Windows account's short name: bootstrap.ps1 prints it.
+          ansible_user: joatin
+          ansible_connection: ssh
+          ansible_shell_type: powershell
     # Build Macs for knight's agents (mac.yml, roles/mac_builder). The MacBook
     # runs Ansible itself, so it is local; the Mac mini will be an SSH host here.
     mac_builders:

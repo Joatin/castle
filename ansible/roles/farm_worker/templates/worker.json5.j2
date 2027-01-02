@@ -1,0 +1,97 @@
+// Managed by Ansible (castle, roles/farm_worker). A NativeLink {{ nativelink_version }} worker for
+// knight's farm. It has no server: it calls knight, and nothing can call it.
+{
+  stores: [
+    {
+      name: "FARM_CAS",
+      grpc: {
+        instance_name: {{ nativelink_instance_name | to_json }},
+        store_type: "cas",
+        endpoints: [
+          {
+            address: "grpcs://{{ nativelink_address }}:{{ nativelink_remote_port }}",
+            tls_config: {
+              ca_file: "/etc/nativelink/tls/ca.crt",
+              cert_file: "/etc/nativelink/tls/worker.crt",
+              key_file: "/etc/nativelink/tls/worker.key",
+            },
+          },
+        ],
+        // Several connections: a big output must not hold up everything else.
+        connections_per_endpoint: 5,
+        retry: { max_retries: 6, delay: 0.3, jitter: 0.5 },
+      },
+    },
+    {
+      name: "FARM_AC",
+      grpc: {
+        instance_name: {{ nativelink_instance_name | to_json }},
+        store_type: "ac",
+        endpoints: [
+          {
+            address: "grpcs://{{ nativelink_address }}:{{ nativelink_remote_port }}",
+            tls_config: {
+              ca_file: "/etc/nativelink/tls/ca.crt",
+              cert_file: "/etc/nativelink/tls/worker.crt",
+              key_file: "/etc/nativelink/tls/worker.key",
+            },
+          },
+        ],
+        retry: { max_retries: 6, delay: 0.3, jitter: 0.5 },
+      },
+    },
+    {
+      // What it has fetched or made, kept here; knight's cache behind it.
+      // One filesystem with /data/work: inputs are hard-linked from here.
+      name: "WORKER_FAST_SLOW_STORE",
+      fast_slow: {
+        fast: {
+          filesystem: {
+            content_path: "/data/cas/content",
+            temp_path: "/data/cas/tmp",
+            eviction_policy: {
+              max_bytes: {{ farm_worker_cache_gb | int * 1000000000 }},
+            },
+          },
+        },
+        slow: { ref_store: { name: "FARM_CAS" } },
+      },
+    },
+  ],
+
+  workers: [
+    {
+      local: {
+        name: {{ inventory_hostname | to_json }},
+        worker_api_endpoint: {
+          uri: "grpcs://{{ nativelink_address }}:{{ nativelink_remote_port }}",
+          tls_config: {
+            ca_file: "/etc/nativelink/tls/ca.crt",
+            cert_file: "/etc/nativelink/tls/worker.crt",
+            key_file: "/etc/nativelink/tls/worker.key",
+          },
+        },
+        cas_fast_slow_store: "WORKER_FAST_SLOW_STORE",
+        upload_action_result: { ac_store: "FARM_AC" },
+        work_directory: "/data/work",
+        // The same two as knight's (host_vars/knight.yml); cpu_count is in millicores.
+        platform_properties: {
+          cpu_count: { values: ["{{ farm_worker_threads | int * 1000 }}"] },
+          memory_kb: { values: ["{{ farm_worker_memory_gb | int * 1048576 }}"] },
+        },
+        max_inflight_tasks: {{ farm_worker_threads | int }},
+        max_action_timeout_s: {{ nativelink_max_action_timeout_s | int }},
+        // NOT drain_on_shutdown: when someone sits down, the PC is theirs now.
+        // The scheduler sends the unfinished actions out again.
+        resource_enforcement: { memory: "soft" },
+        additional_environment: {
+          HOME: { value: {{ nativelink_action_home | to_json }} },
+        },
+      },
+    },
+  ],
+
+  servers: [],
+
+  global: { max_open_files: 24576 },
+}

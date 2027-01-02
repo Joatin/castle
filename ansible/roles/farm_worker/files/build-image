@@ -1,0 +1,30 @@
+#!/bin/bash
+# Managed by Ansible (castle, roles/farm_worker).
+# build-image <ssh host> <image> <overlay dir> <out dir>
+# Makes the worker's WSL image on the controller: the filesystem of the image
+# knight's own worker runs in, so an action finds the same world on both, with
+# the overlay (config, certificate) on top. Prints its name, which changes only
+# when one of the two does, and builds nothing when that one is there already.
+set -euo pipefail
+host="$1" image="$2" overlay="$3" out="$4"
+umask 077
+id="$(ssh -o BatchMode=yes "$host" docker image inspect -f '{{.Id}}' "$image" < /dev/null)"
+[ -n "$id" ]
+files="$(cd "$overlay" && find . -type f | LC_ALL=C sort | while read -r f; do shasum -a 256 "$f"; done)"
+name="farm-$(printf '%s\n%s\n%s\n' "$id" "$files" "$(shasum -a 256 < "$0")" | shasum -a 256 | cut -c1-16)"
+mkdir -p "$out"
+if [ ! -s "$out/$name.tar.gz" ]; then
+  tmp="$(mktemp -d "$out/tmp.XXXXXX")"
+  trap 'rm -rf "${tmp:?}"' EXIT
+  # shellcheck disable=SC2029
+  ssh -o BatchMode=yes "$host" "set -e; c=\$(docker create '$image'); trap 'docker rm \$c > /dev/null' EXIT; docker export \$c | gzip -1" \
+    < /dev/null | gunzip > "$tmp/root.tar"
+  # Later entries win. No Mac metadata; root's, except what only the worker may read.
+  export COPYFILE_DISABLE=1
+  tar --format ustar --no-xattrs --uid 0 --gid 0 --uname '' --gname '' -rf "$tmp/root.tar" -C "$overlay" etc usr
+  tar --format ustar --no-xattrs --uid 65534 --gid 65534 --uname '' --gname '' -rf "$tmp/root.tar" -C "$overlay" data etc/nativelink/tls
+  gzip -1 < "$tmp/root.tar" > "$tmp/done.gz"
+  rm -f "$out"/farm-*.tar.gz  # older ones: each holds the worker's key
+  mv "$tmp/done.gz" "$out/$name.tar.gz"
+fi
+echo "$name"

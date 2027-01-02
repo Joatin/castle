@@ -1,0 +1,29 @@
+# A second build worker in WSL on a Windows PC, working only while nobody uses it.
+# The farm it joins is roles/nativelink; its door is nativelink_remote_port there.
+
+# The name of its WSL distribution. Made and replaced by this role alone.
+farm_worker_distro: castle-farm
+farm_worker_dir: '{{ windows_desktop_dir }}\farm'
+# The distribution's disk, which holds its copy of the cache. On a fast drive.
+farm_worker_disk_dir: 'C:\castle\farm'
+
+# What WSL may take of the PC, shared by every distribution on it, and what of
+# that the worker offers. The difference is for Linux and NativeLink itself.
+farm_worker_wsl_memory_gb: 24
+farm_worker_memory_gb: 22
+farm_worker_wsl_swap_gb: 8
+# Threads, and as many actions at once.
+farm_worker_threads: 32
+# Its own copy of what it has fetched from knight's cache. Knight has the original.
+farm_worker_cache_gb: 100
+
+# Nobody has touched keyboard, mouse or gamepad for this long: start.
+# A locked screen (Win+L) starts it at once.
+farm_worker_idle_minutes: 15
+# Busier than this (percent) counts as in use, whoever is at the desk.
+farm_worker_busy_gpu: 20
+farm_worker_busy_cpu: 30
+
+# Where the farm is and where its image comes from: knight's nativelink container.
+farm_worker_image_host: "root@{{ nativelink_address }}"
+farm_worker_build_dir: ~/.cache/castle/farm-worker

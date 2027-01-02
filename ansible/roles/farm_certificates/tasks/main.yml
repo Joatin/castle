@@ -1,0 +1,71 @@
+# Runs on the controller (the Mac) for whichever machine's play needs it.
+# Existing keys and certificates are left alone.
+- name: Make the farm's certificates on this machine
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_connection: local
+    ansible_shell_type: sh
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  block:
+    - name: Create their directory
+      ansible.builtin.file:
+        path: "{{ farm_certificates_dir | expanduser }}"
+        state: directory
+        mode: "0700"
+
+    - name: Make the private keys
+      community.crypto.openssl_privatekey:
+        path: "{{ farm_certificates_dir | expanduser }}/{{ item }}.key"
+        type: ECC
+        curve: secp256r1
+        format: pkcs8
+        mode: "0600"
+      loop: "{{ ['ca'] + farm_certificates | map(attribute='name') }}"
+
+    - name: Describe the authority
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ farm_certificates_dir | expanduser }}/ca.key"
+        common_name: castle build farm
+        basic_constraints: ["CA:TRUE", "pathlen:0"]
+        basic_constraints_critical: true
+        key_usage: [keyCertSign, cRLSign]
+        key_usage_critical: true
+      register: farm_certificates_ca_csr
+      changed_when: false
+
+    - name: Sign the authority
+      community.crypto.x509_certificate:
+        path: "{{ farm_certificates_dir | expanduser }}/ca.crt"
+        privatekey_path: "{{ farm_certificates_dir | expanduser }}/ca.key"
+        csr_content: "{{ farm_certificates_ca_csr.csr }}"
+        provider: selfsigned
+        selfsigned_not_after: "+{{ farm_certificates_days }}d"
+        ignore_timestamps: true
+        mode: "0644"
+
+    - name: Describe each machine
+      community.crypto.openssl_csr_pipe:
+        privatekey_path: "{{ farm_certificates_dir | expanduser }}/{{ item.name }}.key"
+        common_name: "{{ item.name }}"
+        subject_alt_name: "{{ ['DNS:' ~ item.name] + (['IP:' ~ item.address] if item.address is defined else []) }}"
+        extended_key_usage: "{{ ['serverAuth'] if item.address is defined else ['clientAuth'] }}"
+      loop: "{{ farm_certificates }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: farm_certificates_csrs
+      changed_when: false
+
+    - name: Sign each machine's certificate
+      community.crypto.x509_certificate:
+        path: "{{ farm_certificates_dir | expanduser }}/{{ item.item.name }}.crt"
+        csr_content: "{{ item.csr }}"
+        provider: ownca
+        ownca_path: "{{ farm_certificates_dir | expanduser }}/ca.crt"
+        ownca_privatekey_path: "{{ farm_certificates_dir | expanduser }}/ca.key"
+        ownca_not_after: "+{{ farm_certificates_days }}d"
+        ignore_timestamps: true
+        mode: "0644"
+      loop: "{{ farm_certificates_csrs.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"

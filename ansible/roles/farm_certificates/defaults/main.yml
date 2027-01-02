@@ -1,0 +1,8 @@
+# The build farm's own certificate authority, and one certificate per machine.
+# They live on the controller (the Mac), never in the repository.
+farm_certificates_dir: ~/.config/castle/farm
+# Who gets one: {name, address}. An address makes it a server's certificate.
+farm_certificates: []
+# Ten years. To shut a machine out: delete farm_certificates_dir, then run
+# site.yml and every other worker's playbook again, which makes new ones.
+farm_certificates_days: 3650

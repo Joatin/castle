@@ -1,0 +1,3 @@
+# Windows PCs (gambit.yml). Here, not in a role: both of its roles use it.
+# In Program Files: an ordinary program cannot change what is there.
+windows_desktop_dir: 'C:\Program Files\castle'

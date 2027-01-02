@@ -41,6 +41,28 @@
     - nativelink-reap
   register: nativelink_files
 
+# From the controller, where roles/farm_certificates made them.
+- name: Put the certificates for workers on other machines beside them
+  when: nativelink_remote_workers | length > 0
+  block:
+    - name: Create their directory
+      ansible.builtin.file:
+        path: "{{ nativelink_host_dir }}/tls"
+        state: directory
+        mode: "0700"
+
+    - name: Copy the certificates
+      ansible.builtin.copy:
+        src: "{{ farm_certificates_dir | expanduser }}/{{ item.from }}"
+        dest: "{{ nativelink_host_dir }}/tls/{{ item.to }}"
+        mode: "0600"
+      loop:
+        - { from: ca.crt, to: ca.crt }
+        - { from: nativelink.crt, to: server.crt }
+        - { from: nativelink.key, to: server.key }
+      loop_control:
+        label: "{{ item.to }}"
+
 - name: Put the unjammer beside them
   ansible.builtin.copy:
     src: "{{ item }}"
@@ -54,13 +76,15 @@
 - name: Copy the build context into the container when it differs
   ansible.builtin.shell: |
     set -euo pipefail
-    incus exec {{ nativelink_container }} -- mkdir -p {{ nativelink_build_dir }}
+    incus exec {{ nativelink_container }} -- mkdir -p {{ nativelink_build_dir }}/tls
     changed=0
-    for f in Dockerfile compose.yaml nativelink.json5 nativelink; do
+    for f in Dockerfile compose.yaml nativelink.json5 nativelink{{ ' tls/ca.crt tls/server.crt tls/server.key' if nativelink_remote_workers else '' }}; do
       want="$(sha256sum "{{ nativelink_host_dir }}/$f" | cut -d' ' -f1)"
       have="$(incus exec {{ nativelink_container }} -- sh -c "sha256sum {{ nativelink_build_dir }}/$f 2>/dev/null | cut -d' ' -f1" || true)"
       if [ "$want" != "$have" ]; then
-        incus file push --mode 0644 "{{ nativelink_host_dir }}/$f" "{{ nativelink_container }}{{ nativelink_build_dir }}/$f"
+        # NativeLink runs as nobody, and only it may read its key.
+        case "$f" in tls/*) own=(--mode 0400 --uid 65534 --gid 65534) ;; *) own=(--mode 0644) ;; esac
+        incus file push "${own[@]}" "{{ nativelink_host_dir }}/$f" "{{ nativelink_container }}{{ nativelink_build_dir }}/$f"
         changed=1
       fi
     done
@@ -122,7 +146,7 @@
       id="$(docker compose ps -q nativelink)"
       [ -n "$id" ] || { echo stale; exit 0; }
       started="$(date -d "$(docker inspect -f "{{ '{{' }}.State.StartedAt{{ '}}' }}" "$id")" +%s)"
-      newest="$(stat -c %Y nativelink.json5 nativelink | sort -n | tail -1)"
+      newest="$(stat -c %Y nativelink.json5 nativelink $(ls tls/* 2>/dev/null) | sort -n | tail -1)"
       [ "$newest" -gt "$started" ] && echo stale || echo current
     ' < /dev/null
   args:

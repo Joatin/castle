@@ -104,3 +104,10 @@ nativelink_mem_limit: 15g
 # 55-66% of three busy hours (2026-12-25).
 nativelink_hold_after_s: 180
 nativelink_max_hold_s: 300
+
+# Workers on other machines (roles/farm_worker), by name; empty closes their door.
+# They come in on a port of their own that asks for a client certificate.
+nativelink_remote_workers: []
+nativelink_remote_port: 50071
+# The address they use, which the server's certificate must name. Reserve it in UniFi.
+nativelink_address: 192.168.10.196
